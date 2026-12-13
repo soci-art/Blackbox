@@ -2,11 +2,10 @@ name: build
 
 # 手动为主；打 tag 时顺带发一个 Release。
 # 公开仓库的 macOS 运行器是免费的，和 Codemagic 并行存在，互为备份。
+# 只手动触发。打 tag 不再自动跑，避免「手动建 Release + tag 触发构建」
+# 把同一版挂成两份附件。
 on:
   workflow_dispatch:
-  push:
-    tags:
-      - "v*"
 
 permissions:
   contents: write
@@ -62,15 +61,3 @@ jobs:
           path: Blackbox-unsigned.ipa
           if-no-files-found: error
 
-  release:
-    name: Attach to release
-    needs: ipa
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: Blackbox-unsigned-ipa
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: Blackbox-unsigned.ipa
