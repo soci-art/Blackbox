@@ -30,9 +30,9 @@ enum AnalyticsImporter {
         var battery: BatteryReading?
     }
 
-    static let maximumBytes = 200 * 1024 * 1024
+    static let maximumBytes = 64 * 1024 * 1024
     static let maximumFileBytes = 12 * 1024 * 1024
-    static let maximumEntryBytes = 8 * 1024 * 1024
+    static let maximumEntryBytes = 4 * 1024 * 1024
     static let maximumFiles = 900
     static let maximumFields = 6000
 
@@ -60,9 +60,9 @@ enum AnalyticsImporter {
 
             // 归档走流式解包：内存里只留白名单里的小文件
             let extracted = BBExtractArchiveAtPath(url.path,
-                                                   maximumEntryBytes,
-                                                   maximumBytes,
-                                                   400) as? [String: Data]
+                                                   NSUInteger(maximumEntryBytes),
+                                                   NSUInteger(maximumBytes),
+                                                   NSUInteger(250)) as? [String: Data]
 
             if let entries = extracted, !entries.isEmpty {
                 // 压缩包：解开后每一份都当成一个文件来读
