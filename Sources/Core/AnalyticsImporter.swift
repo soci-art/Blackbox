@@ -233,7 +233,9 @@ enum AnalyticsImporter {
 
         let keywords = ["panel", "display", "vendor", "manufacturer", "sensor", "camera",
                         "lcd", "oled", "backlight", "serial", "product", "model", "board",
-                        "chip", "soc", "nits", "gamut"]
+                        "chip", "soc", "nits", "gamut",
+                        "batterydata", "cyclecount", "designcapacity", "nominalchargecapacity",
+                        "chem", "gasgauge", "max-nit-value", "wifi-chipset", "dram-vendor"]
         var count = 0
         for raw in text.split(separator: "\n", omittingEmptySubsequences: true) {
             if count >= (focus ? 4000 : 1500) { break }

@@ -16,8 +16,8 @@ targets:
       # XcodeGen 会用这里重写 Info.plist，所以自定义项必须写在这，不能只写文件。
       properties:
         CFBundleDisplayName: Blackbox
-        CFBundleShortVersionString: "1.12.0"
-        CFBundleVersion: "26"
+        CFBundleShortVersionString: "1.13.0"
+        CFBundleVersion: "27"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
@@ -43,8 +43,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.sociart.blackbox
-        MARKETING_VERSION: "1.12.0"
-        CURRENT_PROJECT_VERSION: "26"
+        MARKETING_VERSION: "1.13.0"
+        CURRENT_PROJECT_VERSION: "27"
         SWIFT_VERSION: "5.0"
         SWIFT_OBJC_BRIDGING_HEADER: Sources/Access/Blackbox-Bridging-Header.h
         TARGETED_DEVICE_FAMILY: "1,2"

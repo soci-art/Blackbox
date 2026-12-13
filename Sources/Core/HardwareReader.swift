@@ -150,7 +150,7 @@ struct HardwareProfile {
             } else if device.deviceType == .builtInLiDARDepthCamera {
                 kind = "LiDAR"
             } else {
-                kind = device.position == .front ? "前置" : "广角"
+                kind = "广角"
             }
             let widest = device.formats.map { format in
                 CMVideoFormatDescriptionGetDimensions(format.formatDescription)

@@ -8,6 +8,13 @@ struct HardwareScreen: View {
 
     @State private var showImport = false
 
+    // 导入的记忆读一次就够：ImportStore 每次调用都会解一遍 JSON。
+    @State private var digest: ImportedHardware?
+    @State private var panelText: String?
+    @State private var panelSerial: String?
+    @State private var coverglass: String?
+    @State private var lightSensor: String?
+
     var body: some View {
         ZStack(alignment: .top) {
             Skin.paper.ignoresSafeArea()
@@ -36,6 +43,15 @@ struct HardwareScreen: View {
         .sheet(isPresented: $showImport) {
             ImportView(purpose: .hardware).preferredColorScheme(appearance.scheme)
         }
+        .onAppear(perform: loadMemory)
+    }
+
+    private func loadMemory() {
+        digest = ImportedHardware.read()
+        panelText = ImportStore.panelValue()
+        panelSerial = ImportStore.panelSerial()
+        coverglass = ImportStore.coverglass()
+        lightSensor = ImportStore.lightSensor()
     }
 
     /// 面板、相机模组这些字段不在这批固定文件里，让用户拿一份分析文件进来摊开看。
@@ -86,30 +102,66 @@ struct HardwareScreen: View {
 
     private func blocks(_ profile: HardwareProfile) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            group("机型", rows: profile.modelRows)
+            group("机型", rows: modelRows(profile))
             group("屏幕", rows: displayRows(profile),
-                  footnote: ImportStore.panelValue() == nil
+                  footnote: panelText == nil
                     ? "面板厂商要从 sysdiagnose 包里的 ioreg（raw-panel-serial-number）读：下面「导入分析文件」选那个 .tar.gz。这里不按型号去猜。"
                     : "面板来自上次导入的 sysdiagnose：由 raw-panel-serial-number 的前缀对照得出，社区经验表，不是 Apple 官方字段。")
+            if let digest, digest.wifiChipset != nil {
+                group("无线", rows: [HardwareProfile.Row(id: "Wi-Fi 芯片", value: digest.wifiChipset ?? "—")],
+                      footnote: "来自 sysdiagnose 的 wifi-chipset 字段，只给芯片编号，不含厂商名。")
+            }
+            if let digest, digest.batterySerial != nil || digest.cycleCount != nil {
+                group("电池（来自 sysdiagnose）", rows: batteryRows(digest),
+                      footnote: "比每天的 Analytics 更硬：这里带的是电芯序列号与厂商码，能判断电池有没有被换过。")
+            }
             if !profile.cameras.isEmpty { cameraBlock(profile) }
             group("存储", rows: profile.storageRows)
         }
     }
 
     /// 面板厂商：sysdiagnose 导进来过就直接写值，没导过才写「读不到」。
+    private func modelRows(_ profile: HardwareProfile) -> [HardwareProfile.Row] {
+        var rows = profile.modelRows
+        if let vendor = digest?.dramVendor {
+            rows.append(HardwareProfile.Row(id: "内存颗粒", value: vendor))
+        }
+        return rows
+    }
+
+    private func batteryRows(_ digest: ImportedHardware) -> [HardwareProfile.Row] {
+        var rows: [HardwareProfile.Row] = []
+        if let serial = digest.batterySerial {
+            rows.append(HardwareProfile.Row(id: "电芯序列号", value: serial))
+        }
+        if let maker = digest.batteryMaker {
+            rows.append(HardwareProfile.Row(id: "电芯厂商码", value: maker))
+        }
+        if let cycle = digest.cycleCount {
+            rows.append(HardwareProfile.Row(id: "循环次数", value: "\(cycle) 次"))
+        }
+        if let design = digest.designCapacity, let nominal = digest.nominalCapacity {
+            rows.append(HardwareProfile.Row(id: "满充 / 设计", value: "\(nominal) / \(design) mAh"))
+        }
+        return rows
+    }
+
     private func displayRows(_ profile: HardwareProfile) -> [HardwareProfile.Row] {
         var rows = profile.displayRows
-        if let panel = ImportStore.panelValue() {
+        if let panel = panelText {
             rows = rows.map { $0.id == "面板厂商" ? HardwareProfile.Row(id: $0.id, value: panel) : $0 }
-            if let serial = ImportStore.panelSerial() {
+            if let serial = panelSerial {
                 rows.append(HardwareProfile.Row(id: "面板序列号", value: String(serial.prefix(18))))
             }
-            if let glass = ImportStore.coverglass() {
+            if let glass = coverglass {
                 rows.append(HardwareProfile.Row(id: "盖板序列号", value: String(glass.prefix(18))))
             }
-            if let light = ImportStore.lightSensor() {
+            if let light = lightSensor {
                 rows.append(HardwareProfile.Row(id: "光感序列号", value: light))
             }
+        }
+        if let nits = digest?.maxNits {
+            rows.append(HardwareProfile.Row(id: "面板峰值亮度", value: "\(nits) nits"))
         }
         return rows
     }
