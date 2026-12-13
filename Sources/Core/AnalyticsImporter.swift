@@ -157,15 +157,25 @@ enum AnalyticsImporter {
             return
         }
         var total = 0
-        var budget = maximumBytes
         for case let url as URL in enumerator {
             if result.fields.count >= maximumFields { break }
             guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
                   values.isRegularFile == true else { continue }
+
+            // 只读有信息量的那几类，别在几千个 plist 上耗时间
+            guard wanted(url.lastPathComponent) else { continue }
+
             let size = values.fileSize ?? 0
-            if result.fileCount >= maximumFiles { break }
-            if budget - size < 0 { result.log.append("达到体积上限，后面的没读"); break }
-            budget -= size
+            // 单个文件过大就跳过这一份，而不是放弃整个包
+            if size > maximumEntryBytes {
+                result.log.append("跳过过大文件：\(url.lastPathComponent)")
+                continue
+            }
+            if total + size > maximumBytes {
+                result.log.append("预算用尽，后面的没读")
+                break
+            }
+
             result.fileCount += 1
             let relative = url.path.replacingOccurrences(of: root.path, with: "")
             guard let data = readAll(url) else { continue }
@@ -176,6 +186,16 @@ enum AnalyticsImporter {
             }
         }
         result.byteCount = total
+    }
+
+    /// 与 C 里那份白名单一致：ioreg / 设备树 / Analytics / 系统版本。
+    static func wanted(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        if lower.contains("ioreg") || lower.contains("iodevicetree")
+            || lower.contains("ioservice") || lower.contains("devicetree") { return true }
+        if name.hasPrefix("Analytics-") { return true }
+        if lower == "systemversion.txt" || lower.contains("sysdiagnose.log") { return true }
+        return false
     }
 
     // MARK: - 单份内容
