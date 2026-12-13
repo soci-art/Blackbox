@@ -26,6 +26,7 @@ enum AnalyticsImporter {
         var log: [String] = []
         var truncated = false
         var isBundle = false
+        var battery: BatteryReading?
     }
 
     static let maximumBytes = 400 * 1024 * 1024
@@ -48,6 +49,10 @@ enum AnalyticsImporter {
 
         if isDirectory {
             walk(url, into: &result)
+            let analytics = analyticsFiles(in: url)
+            if !analytics.isEmpty {
+                result.battery = BatteryReader.read(paths: analytics, log: { _ in })
+            }
         } else {
             result.fileCount = 1
             if let fields = parseFile(url, base: ""), !fields.isEmpty {
@@ -68,6 +73,21 @@ enum AnalyticsImporter {
             .sorted { $0.key < $1.key }
         result.log.append("文件 \(result.fileCount) 份，解析成功 \(result.parsedFiles) 份，字段 \(result.fields.count) 条")
         return result
+    }
+
+    /// 包里那些 `Analytics-*`：电池那套解析可以直接跑在上面。
+    private static func analyticsFiles(in root: URL) -> [String] {
+        let manager = FileManager.default
+        guard let enumerator = manager.enumerator(at: root, includingPropertiesForKeys: nil,
+                                                  options: [.skipsHiddenFiles]) else { return [] }
+        var found: [String] = []
+        for case let url as URL in enumerator {
+            if url.lastPathComponent.hasPrefix("Analytics-") {
+                found.append(url.path)
+                if found.count >= 60 { break }
+            }
+        }
+        return found
     }
 
     private static func walk(_ root: URL, into result: inout Result) {

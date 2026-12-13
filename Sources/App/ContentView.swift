@@ -29,8 +29,14 @@ final class Lab: ObservableObject {
 
 // MARK: - 根：三个标签页
 
+private struct IncomingFile: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
 struct ContentView: View {
     @StateObject private var lab = Lab()
+    @State private var incoming: IncomingFile?
     @State private var hardware: HardwareProfile?
     @AppStorage("appearance") private var appearance: Appearance = .system
 
@@ -55,6 +61,13 @@ struct ContentView: View {
         .preferredColorScheme(appearance.scheme)
         .onAppear {
             if hardware == nil { hardware = HardwareProfile.read() }
+        }
+        .onOpenURL { url in
+            incoming = IncomingFile(url: url)
+        }
+        .sheet(item: $incoming) { file in
+            ImportView(initialURL: file.url)
+                .preferredColorScheme(appearance.scheme)
         }
     }
 }

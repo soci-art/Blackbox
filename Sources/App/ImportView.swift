@@ -7,6 +7,9 @@ import UniformTypeIdentifiers
 /// sysdiagnose 包的 ioreg / plist 里。所以这里整包遍历，能读多少读多少，
 /// 读不到就照实说，不按机型猜厂家。
 struct ImportView: View {
+    var initialURL: URL? = nil
+    var onBattery: ((BatteryReading) -> Void)? = nil
+
     @Environment(\.dismiss) private var dismiss
 
     @State private var picking = false
@@ -42,6 +45,9 @@ struct ImportView: View {
                     if showHelp { help }
                     picker
                     if let result { summary(result) }
+                    if let battery = result?.battery, battery.hasReading {
+                        batteryCard(battery)
+                    }
                     if let error {
                         Text(error)
                             .font(Type.text(12.5))
@@ -77,25 +83,30 @@ struct ImportView: View {
                 .accessibilityLabel("关闭")
             }
         }
-        .fileImporter(isPresented: $picking,
-                      allowedContentTypes: [.folder, .item, .data, .text],
-                      allowsMultipleSelection: false) { outcome in
-            switch outcome {
-            case .success(let urls):
+        .sheet(isPresented: $picking) {
+            DocumentPicker(types: [.folder, .item, .data, .text]) { urls in
+                picking = false
                 guard let url = urls.first else { return }
-                error = nil
-                let parsed = AnalyticsImporter.parse(url: url)
-                result = parsed
-                if parsed.fields.isEmpty {
-                    error = "这里没有可读的字段。sysdiagnose 若是 .tar.gz，先在「文件」里解压成文件夹再导入。"
-                } else {
-                    query = ""
-                    category = nil
-                }
-            case .failure(let failure):
-                error = "没选成：\(failure.localizedDescription)"
+                ingest(url)
             }
+            .ignoresSafeArea()
         }
+        .onAppear {
+            if let initialURL, result == nil { ingest(initialURL) }
+        }
+    }
+
+    private func ingest(_ url: URL) {
+        error = nil
+        let parsed = AnalyticsImporter.parse(url: url)
+        result = parsed
+        if parsed.fields.isEmpty {
+            error = "这里没有可读的字段。sysdiagnose 若是 .tar.gz，先在「文件」里解压成文件夹再导入。"
+        } else {
+            query = ""
+            category = nil
+        }
+        if let battery = parsed.battery { onBattery?(battery) }
     }
 
     private var header: some View {
@@ -241,6 +252,44 @@ struct ImportView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 10)
+    }
+
+    /// 包里带 Analytics 时，电池那套解析直接跑在上面，结果就地给出来。
+    private func batteryCard(_ reading: BatteryReading) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("电池")
+                    .font(Type.text(12, .semibold))
+                    .foregroundStyle(Skin.inkFaint)
+                Spacer()
+                Text("\(reading.days) 天")
+                    .font(Type.mono(9.5))
+                    .foregroundStyle(Skin.inkFaint)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(reading.retentionPercent.map { String(format: "%.1f", $0) } ?? "—")
+                    .font(Type.serif(26, .semibold))
+                    .foregroundStyle(Skin.ink)
+                Text("真实保持")
+                    .font(Type.text(12))
+                    .foregroundStyle(Skin.inkSoft)
+                Spacer(minLength: 4)
+                Text(reading.cycleCount.map { "循环 \($0) 次" } ?? "")
+                    .font(Type.mono(10))
+                    .foregroundStyle(Skin.inkFaint)
+            }
+            BatteryCellBar(fraction: (reading.retentionPercent ?? 0) / 100)
+                .frame(height: 22)
+            Text("满充 \(reading.nominalCapacity.map { "\($0) mAh" } ?? "—") · 设计 \(reading.designCapacity.map { "\($0) mAh" } ?? "—") · 内阻 \(reading.weightedRa.map { "\($0) mΩ" } ?? "—")")
+                .font(Type.mono(9.5))
+                .foregroundStyle(Skin.inkFaint)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Metric.corner, style: .continuous).fill(Skin.surface))
+        .overlay(RoundedRectangle(cornerRadius: Metric.corner, style: .continuous)
+            .strokeBorder(Skin.hairline, lineWidth: 1))
+        .padding(.bottom, 14)
     }
 
     private func line(_ result: AnalyticsImporter.Result) -> String {

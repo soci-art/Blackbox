@@ -6,6 +6,11 @@ struct BatteryScreen: View {
     let reading: BatteryReading?
     @Binding var appearance: Appearance
 
+    @State private var imported: BatteryReading?
+    @State private var showImport = false
+
+    private var active: BatteryReading? { imported ?? reading }
+
     var body: some View {
         ZStack(alignment: .top) {
             Skin.paper.ignoresSafeArea()
@@ -13,8 +18,9 @@ struct BatteryScreen: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     header
-                    if let reading, reading.hasReading {
-                        BatteryContent(reading: reading)
+                    importEntry
+                    if let active, active.hasReading {
+                        BatteryContent(reading: active)
                     } else {
                         empty
                     }
@@ -28,6 +34,39 @@ struct BatteryScreen: View {
             }
             .scrollIndicators(.hidden)
         }
+        .sheet(isPresented: $showImport) {
+            ImportView(onBattery: { reading in imported = reading })
+                .preferredColorScheme(appearance.scheme)
+        }
+    }
+
+    /// 电池也能从文件里读：sysdiagnose 包里带 Analytics，那套解析直接跑在上面。
+    private var importEntry: some View {
+        Button { showImport = true } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "doc.badge.plus")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Skin.ink)
+                Text("从文件导入电池数据")
+                    .font(Type.text(14, .medium))
+                    .foregroundStyle(Skin.ink)
+                Spacer(minLength: 4)
+                Text(imported == nil ? "sysdiagnose" : "已导入")
+                    .font(Type.mono(9.5))
+                    .foregroundStyle(Skin.inkFaint)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Skin.inkFaint)
+            }
+            .padding(.vertical, 12)
+            .padding(.horizontal, 14)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Skin.surface))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Skin.hairline, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.bottom, 18)
     }
 
     private var header: some View {
@@ -48,7 +87,7 @@ struct BatteryScreen: View {
     }
 
     private var subtitle: String {
-        guard let reading, reading.hasReading else {
+        guard let reading = active, reading.hasReading else {
             return "满充容量、循环、内阻——来自每天的 Analytics 日志"
         }
         var parts: [String] = ["\(reading.days) 天日志"]
