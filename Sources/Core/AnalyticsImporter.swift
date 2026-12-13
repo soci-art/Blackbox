@@ -60,9 +60,9 @@ enum AnalyticsImporter {
 
             // 归档走流式解包：内存里只留白名单里的小文件
             let extracted = BBExtractArchiveAtPath(url.path,
-                                                   NSUInteger(maximumEntryBytes),
-                                                   NSUInteger(maximumBytes),
-                                                   NSUInteger(250)) as? [String: Data]
+                                                   UInt(maximumEntryBytes),
+                                                   UInt(maximumBytes),
+                                                   250) as? [String: Data]
 
             if let entries = extracted, !entries.isEmpty {
                 // 压缩包：解开后每一份都当成一个文件来读
