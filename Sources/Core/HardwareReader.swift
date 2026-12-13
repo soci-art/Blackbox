@@ -58,7 +58,7 @@ struct HardwareProfile {
         let gamut: String
         switch screen.traitCollection.displayGamut {
         case .P3: gamut = "P3 广色域"
-        case .sRGB: gamut = "sRGB"
+        case .SRGB: gamut = "sRGB"
         default: gamut = "未知"
         }
 

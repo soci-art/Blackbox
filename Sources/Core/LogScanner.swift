@@ -1,6 +1,7 @@
 import Foundation
 
-/// Reads every diagnostic file iOS keeps for "分析数据" and groups it by app.
+/// Reads every diagnostic file iOS keeps for "分析数据" — and reports on all of
+/// them, not only the ones that turned into an event.
 ///
 /// ## Where the files are
 ///
@@ -14,21 +15,25 @@ import Foundation
 /// Two JSON documents in one file: a header line (`bug_type`, `timestamp`,
 /// `app_name`), a blank line, then the report. `bug_type` decides what it is —
 /// 298 is a Jetsam event, 109/210 a crash, 309 a hang — and the report half
-/// names the process. Only the head of each file is needed, so a size cap keeps
-/// a corrupt multi-hundred-megabyte log from becoming a problem.
+/// names the process.
+///
+/// ## Nothing gets dropped quietly
+///
+/// A device can hold thousands of these. Every one of them becomes a `LogFile`
+/// entry even when the body cannot be parsed, so the file list is a complete
+/// inventory rather than a filtered view. Only the files that do parse become
+/// events, and the two counts are reported separately.
 enum LogScanner {
     static let crashReporterDir = "/private/var/mobile/Library/Logs/CrashReporter"
     static let libraryDir = "/private/var/mobile/Library"
 
-    /// Per-file ceiling. Jetsam reports with full process lists run to a few
-    /// megabytes; nothing useful lives past this.
-    static let maximumFileBytes = 4 * 1024 * 1024
+    /// Per-file ceiling for reading. Header and body both live at the top of the
+    /// file; a pathological multi-hundred-megabyte report is not worth the I/O.
+    static let maximumFileBytes = 2 * 1024 * 1024
 
-    /// How many files to parse. The point is a health summary, not an archive.
-    static let maximumFiles = 400
-
-    private static let headerKeys = ["bug_type", "timestamp", "app_name", "name",
-                                     "incident_id", "os_version"]
+    /// How many files to open. High enough that a normal device is complete;
+    /// the report says how many were skipped when it is not.
+    static let maximumFiles = 3000
 
     // MARK: - Access
 
@@ -53,6 +58,14 @@ enum LogScanner {
 
     // MARK: - Scan
 
+    private struct Entry {
+        let path: String
+        let name: String
+        let folder: String
+        let size: Int
+        let modified: Date
+    }
+
     static func scan(log: (String) -> Void) -> LogReport {
         var report = LogReport()
         func emit(_ line: String) {
@@ -66,78 +79,86 @@ enum LogScanner {
         }
 
         let manager = FileManager.default
-        var paths: [String] = []
-        var analytics: [String] = []
-        for directory in [crashReporterDir,
-                          (crashReporterDir as NSString).appendingPathComponent("Retired")] {
+        var entries: [Entry] = []
+        var analytics: [Entry] = []
+
+        for (folder, directory) in [("", crashReporterDir),
+                                    ("Retired", (crashReporterDir as NSString).appendingPathComponent("Retired"))] {
             guard let names = try? manager.contentsOfDirectory(atPath: directory) else {
                 emit("\(directory)：列不出目录")
                 continue
             }
-            // `Analytics-*` 是每天一份的汇总，装的是电池遥测，不是单个 app 的事故，
-            // 所以单独走电池那条线，不进事件列表。
-            let daily = names.filter {
-                $0.hasPrefix("Analytics-") && ($0.hasSuffix(".ips") || $0.hasSuffix(".synced"))
+            var accepted = 0
+            for name in names {
+                guard name.hasSuffix(".ips") || name.hasSuffix(".synced") else { continue }
+                let path = (directory as NSString).appendingPathComponent(name)
+                let attributes = try? manager.attributesOfItem(atPath: path)
+                let size = (attributes?[.size] as? NSNumber)?.intValue ?? 0
+                let modified = (attributes?[.modificationDate] as? Date) ?? Date.distantPast
+                let entry = Entry(path: path, name: name, folder: folder, size: size, modified: modified)
+                if name.hasPrefix("Analytics-") {
+                    analytics.append(entry)
+                } else {
+                    entries.append(entry)
+                }
+                accepted += 1
             }
-            let diagnostics = names.filter { name in
-                guard name.hasSuffix(".ips") || name.hasSuffix(".synced") else { return false }
-                return !name.hasPrefix("Analytics-")
-            }
-            emit("\(directory)：\(names.count) 项，诊断 \(diagnostics.count)，日更 \(daily.count)")
-            for name in diagnostics { paths.append((directory as NSString).appendingPathComponent(name)) }
-            for name in daily { analytics.append((directory as NSString).appendingPathComponent(name)) }
+            emit("\(directory)：\(names.count) 项，可用 \(accepted) 份")
         }
+
+        // 大盘日志只给电池用，不进事件列表。
         report.analyticsFiles = analytics.count
-
         if !analytics.isEmpty {
-            report.battery = BatteryReader.read(paths: analytics, log: emit)
+            report.battery = BatteryReader.read(paths: analytics.map(\.path), log: emit)
         }
 
-        report.filesSeen = paths.count
-        guard !paths.isEmpty else {
+        report.filesSeen = entries.count
+        guard !entries.isEmpty else {
             if report.battery == nil {
                 report.error = "CrashReporter 里没有诊断文件。请确认「设置 → 隐私与安全性 → 分析与改进 → 共享 iPhone 分析」已开启。"
             }
             return report
         }
 
-        // Newest first: a device with a thousand retired logs should summarise
-        // recent history, not a year-old one.
-        paths.sort { $0 > $1 }
-        let selected = Array(paths.prefix(maximumFiles))
-        if paths.count > selected.count {
-            emit("只解析最近 \(selected.count)/\(paths.count) 个文件")
+        // Newest first, by修改时间：文件名的大小写和前缀会误导排序。
+        entries.sort { $0.modified > $1.modified }
+        let selected = Array(entries.prefix(maximumFiles))
+        if entries.count > selected.count {
+            emit("只读了最近 \(selected.count)/\(entries.count) 份")
         }
 
         let lock = NSLock()
         var events: [LogEvent] = []
-        var failures = 0
+        var files: [LogFile] = []
+        var failed = 0
         var bytes = 0
 
         let started = CFAbsoluteTimeGetCurrent()
         DispatchQueue.concurrentPerform(iterations: selected.count) { index in
-            let path = selected[index]
-            let size = (try? manager.attributesOfItem(atPath: path)[.size] as? Int) ?? 0
-            guard let event = parse(path: path, size: size) else {
-                lock.lock(); failures += 1; lock.unlock()
-                return
-            }
+            let entry = selected[index]
+            let parsed = parse(entry: entry)
             lock.lock()
-            events.append(event)
-            bytes += min(size, maximumFileBytes)
+            files.append(parsed.file)
+            if let event = parsed.event {
+                events.append(event)
+                bytes += min(entry.size, maximumFileBytes)
+            } else {
+                failed += 1
+            }
             lock.unlock()
         }
         let elapsed = Int((CFAbsoluteTimeGetCurrent() - started) * 1000)
-        emit("解析 \(selected.count) 个文件，用时 \(elapsed) ms，失败 \(failures)")
+        emit("读 \(selected.count) 份，成功 \(selected.count - failed) 份，失败 \(failed) 份，用时 \(elapsed) ms")
 
         report.filesParsed = events.count
-        report.filesFailed = failures
+        report.filesFailed = failed
         report.bytesRead = bytes
         report.events = events.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
+        report.files = files.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
         report.apps = summarise(events)
         report.oldest = events.compactMap(\.date).min()
         report.newest = events.compactMap(\.date).max()
-        emit("按 app 归类 \(report.apps.count) 个，事件 \(events.count) 条")
+        emit("按 app 归类 \(report.apps.count) 个，事件 \(events.count) 条，文件 \(files.count) 份")
         return report
     }
 
@@ -163,31 +184,33 @@ enum LogScanner {
 
     // MARK: - One file
 
-    /// Parse the head of one `.ips`. Returns nil when the file does not look like
-    /// a JSON diagnostic at all.
-    static func parse(path: String, size: Int) -> LogEvent? {
-        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
-        defer { try? handle.close() }
-        let data = handle.readData(ofLength: min(size == 0 ? maximumFileBytes : size,
-                                                maximumFileBytes))
-        guard !data.isEmpty else { return nil }
+    struct Parsed {
+        let event: LogEvent?
+        let file: LogFile
+    }
+
+    private static func parse(entry: Entry) -> Parsed {
+        let data = readHead(path: entry.path, size: entry.size)
 
         // Header line, then everything after the first newline.
-        guard let newline = data.firstIndex(of: 0x0A) else { return nil }
-        let headerData = data[data.startIndex..<newline]
-        let bodyData = data[data.index(after: newline)...]
-
-        guard let header = (try? JSONSerialization.jsonObject(with: headerData)) as? [String: Any],
-              header["bug_type"] != nil || header["timestamp"] != nil
-                || header["app_name"] != nil else {
-            // 不是两段式 JSON 的东西（旧式 .log、被截断的文件）不算事件。
-            return nil
+        guard let data, let newline = data.firstIndex(of: 0x0A),
+              let header = (try? JSONSerialization.jsonObject(with: data[data.startIndex..<newline])) as? [String: Any]
+        else {
+            let kind = kindForName(entry.name) ?? .other
+            return Parsed(event: nil,
+                          file: LogFile(id: entry.path, name: entry.name, folder: entry.folder,
+                                        kind: kind, label: label(for: kind, name: entry.name),
+                                        date: entry.modified, size: entry.size, process: "-",
+                                        bugType: "?", parsed: false))
         }
+
+        let bodyData = data[data.index(after: newline)...]
         let body = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any] ?? [:]
 
         let bugType = (header["bug_type"] as? String)
             ?? (header["bug_type"] as? NSNumber).map { $0.stringValue } ?? "?"
-        let kind = kindFor(bugType: bugType, body: body)
+        // 文件名比 bug_type 更直白（JetsamEvent- 就是内存不足），两边对不上时以文件名为准。
+        let kind = kindForName(entry.name) ?? kindFor(bugType: bugType, body: body)
 
         let bundleID = (body["bundleInfo"] as? [String: Any])?["CFBundleIdentifier"] as? String
             ?? (header["bundleInfo"] as? [String: Any])?["CFBundleIdentifier"] as? String
@@ -202,32 +225,69 @@ enum LogScanner {
             ?? clean(header["app_name"] as? String)
             ?? clean(header["name"] as? String)
             ?? clean(jetsamVictim(body))
-            ?? clean((path as NSString).lastPathComponent.split(separator: "-").first.map(String.init))
+            ?? clean(entry.name.split(separator: "-").first.map(String.init))
             ?? "未知进程"
 
         let date = parseDate(header["timestamp"] as? String)
             ?? parseDate(body["captureTime"] as? String)
             ?? parseDate(body["date"] as? String)
+            ?? entry.modified
 
-        let (headline, detail) = describe(kind: kind, bugType: bugType, body: body)
         let exception = (body["exception"] as? [String: Any])?["type"] as? String ?? ""
         let signalName = (body["exception"] as? [String: Any])?["signal"] as? String ?? ""
         let termination = ((body["termination"] as? [String: Any])?["namespace"] as? String)
             ?? ((body["termination"] as? [String: Any])?["indicator"] as? String) ?? ""
 
-        return LogEvent(id: (header["incident_id"] as? String) ?? (path as NSString).lastPathComponent,
-                        kind: kind,
-                        date: date,
-                        process: process,
-                        bundleID: bundleID,
-                        headline: headline,
-                        detail: detail,
-                        fileName: (path as NSString).lastPathComponent,
-                        fileSize: size,
-                        bugType: bugType,
-                        exceptionType: exception,
-                        signalName: signalName,
-                        termination: termination)
+        let (headline, detail) = describe(kind: kind, bugType: bugType, body: body)
+
+        let event = LogEvent(id: (header["incident_id"] as? String) ?? entry.name,
+                             kind: kind,
+                             date: date,
+                             process: process,
+                             bundleID: bundleID,
+                             headline: headline,
+                             detail: detail,
+                             fileName: entry.name,
+                             fileSize: entry.size,
+                             bugType: bugType,
+                             exceptionType: exception,
+                             signalName: signalName,
+                             termination: termination)
+
+        return Parsed(event: event,
+                      file: LogFile(id: entry.path, name: entry.name, folder: entry.folder,
+                                    kind: kind, label: label(for: kind, name: entry.name),
+                                    date: date, size: entry.size, process: process,
+                                    bugType: bugType, parsed: true))
+    }
+
+    /// 只读文件头部：够取到 header 行和报告开头那一段。
+    private static func readHead(path: String, size: Int) -> Data? {
+        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? handle.close() }
+        let length = min(size == 0 ? maximumFileBytes : size, maximumFileBytes)
+        let data = handle.readData(ofLength: length)
+        return data.isEmpty ? nil : data
+    }
+
+    // MARK: - 归类
+
+    /// 文件名前缀往往比 bug_type 更准：`JetsamEvent-*` 一定是内存不足。
+    private static func kindForName(_ name: String) -> LogKind? {
+        let lower = name.lowercased()
+        if lower.hasPrefix("jetsamevent") { return .jetsam }
+        if lower.hasPrefix("panic") || lower.hasPrefix("stack") { return .other }
+        return nil
+    }
+
+    static func label(for kind: LogKind, name: String) -> String {
+        if name.hasPrefix("Analytics-") { return "电池日志" }
+        switch kind {
+        case .crash: return "崩溃"
+        case .jetsam: return "内存不足"
+        case .hang: return "卡死"
+        case .other: return "诊断"
+        }
     }
 
     private static func kindFor(bugType: String, body: [String: Any]) -> LogKind {
@@ -236,7 +296,6 @@ enum LogScanner {
         case "309", "288", "308": return .hang
         case "109", "210", "211": return .crash
         default:
-            // Some systems write the reason only in the body.
             if body["largestProcess"] != nil || body["memoryStatus"] != nil { return .jetsam }
             if body["exception"] != nil { return .crash }
             return .other
@@ -289,8 +348,7 @@ enum LogScanner {
             return ("内存不足 (\(reason.isEmpty ? bugType : reason))", parts.joined(separator: " · "))
         case .hang:
             let threads = (body["threads"] as? [[String: Any]])?.count ?? 0
-            let headline = "卡死 (bug \(bugType))"
-            return (headline, threads > 0 ? "\(threads) 个线程" : "")
+            return ("卡死 (bug \(bugType))", threads > 0 ? "\(threads) 个线程" : "")
         case .other:
             return ("诊断 \(bugType)", "")
         }

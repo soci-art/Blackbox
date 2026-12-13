@@ -49,6 +49,21 @@ struct LogEvent: Identifiable, Sendable {
     var groupKey: String { bundleID ?? process }
 }
 
+/// One file on disk, whether or not it turned into an event.
+/// Nothing is dropped quietly: an unparseable report still appears here.
+struct LogFile: Identifiable, Sendable {
+    let id: String          // 完整路径
+    let name: String
+    let folder: String      // "" 或 "Retired"
+    let kind: LogKind
+    let label: String       // 崩溃 / 内存不足 / 卡死 / 诊断 / 电池日志
+    let date: Date?
+    let size: Int
+    let process: String
+    let bugType: String
+    let parsed: Bool
+}
+
 /// Everything known about one app.
 struct AppSummary: Identifiable, Sendable {
     let id: String
@@ -89,6 +104,7 @@ struct LogReport: Sendable {
     var error: String?
     /// `Analytics-*` 那一批日更日志，电池遥测从它们里读。
     var analyticsFiles = 0
+    var files: [LogFile] = []
     var battery: BatteryReading?
 
     var crashCount: Int { events.filter { $0.kind == .crash }.count }

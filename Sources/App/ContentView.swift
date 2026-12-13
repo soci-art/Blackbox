@@ -39,6 +39,12 @@ struct ContentView: View {
             LogsScreen(lab: lab, appearance: $appearance)
                 .tabItem { Label("App", systemImage: "square.stack.3d.up") }
 
+            EventsScreen(lab: lab, appearance: $appearance)
+                .tabItem { Label("事件", systemImage: "exclamationmark.triangle") }
+
+            FilesScreen(lab: lab, appearance: $appearance)
+                .tabItem { Label("文件", systemImage: "doc.text") }
+
             BatteryScreen(reading: lab.report.battery, appearance: $appearance)
                 .tabItem { Label("电池", systemImage: "battery.100") }
 
