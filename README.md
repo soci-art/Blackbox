@@ -4,6 +4,8 @@
 
 全部读取走 [hotd0g](https://github.com/lostfnm/hotd0g) 拿到的只读沙盒扩展，**不写、不删任何系统文件**，也不需要越狱。
 
+**[下载 1.0.0](https://github.com/soci-art/Blackbox/releases/tag/v1.0.0)**（未签名 ipa，自行签名后安装）
+
 ---
 
 ## 能做什么
