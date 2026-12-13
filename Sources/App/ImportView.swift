@@ -12,13 +12,13 @@ struct ImportView: View {
 
     @Environment(\.dismiss) private var dismiss
 
-    @State private var picking = false
     @State private var result: AnalyticsImporter.Result?
     @State private var error: String?
     @State private var query = ""
     @State private var category: String?
     @State private var showHelp = true
     @State private var helpMethod = 0
+    @State private var pickedLog: [String] = []
 
     private var fields: [AnalyticsImporter.Field] {
         guard let result else { return [] }
@@ -83,22 +83,31 @@ struct ImportView: View {
                 .accessibilityLabel("关闭")
             }
         }
-        .fullScreenCover(isPresented: $picking) {
-            DocumentPicker(types: [.folder, .item, .data, .text]) { urls in
-                picking = false
-                guard let url = urls.first else { return }
-                ingest(url)
-            }
-            .ignoresSafeArea()
-        }
         .onAppear {
             if let initialURL, result == nil { ingest(initialURL) }
         }
     }
 
+    private func open(_ types: [UTType], _ mode: DocumentPicker.Mode) {
+        let shown = DocumentPicker.present(types: types, mode: mode) { urls in
+            guard let url = urls.first else {
+                pickedLog.append("选择器关掉了，但没收到文件")
+                return
+            }
+            ingest(url)
+        }
+        if !shown {
+            error = "系统没给出选择器（当前宿主可能不支持）。可以改用分享菜单，或把文件放进「文件」App 后重试。"
+        }
+    }
+
     private func ingest(_ url: URL) {
         error = nil
+        pickedLog = []
+        pickedLog.append("收到：\(url.lastPathComponent)")
         let parsed = AnalyticsImporter.parse(url: url)
+        pickedLog.append("文件 \(parsed.fileCount) 份 · 解析成功 \(parsed.parsedFiles) 份 · 字段 \(parsed.fields.count)")
+        pickedLog.append(contentsOf: parsed.log)
         result = parsed
         if parsed.fields.isEmpty {
             error = "这里没有可读的字段。若它既不是 .tar.gz / .tar，也不是 sysdiagnose 的内容，就换个文件试试。"
@@ -216,21 +225,66 @@ struct ImportView: View {
     // MARK: - 选文件
 
     private var picker: some View {
-        Button { picking = true } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "doc.badge.plus")
-                    .font(.system(size: 14, weight: .semibold))
-                Text(result == nil ? "选一个包或文件" : "换一个")
-                    .font(Type.text(16, .semibold))
-                Spacer(minLength: 0)
+        VStack(spacing: 10) {
+            Button {
+                open([.data, .item, .text, .gzip], .copy)
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "doc.badge.plus")
+                        .font(.system(size: 14, weight: .semibold))
+                    Text(result == nil ? "选一个文件（.tar.gz / .ips）" : "换一个文件")
+                        .font(Type.text(15.5, .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 16)
+                .foregroundStyle(Skin.paper)
+                .frame(maxWidth: .infinity)
+                .frame(height: 50)
+                .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(Skin.ink))
             }
-            .padding(.horizontal, 16)
-            .foregroundStyle(Skin.paper)
-            .frame(maxWidth: .infinity)
-            .frame(height: 50)
-            .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(Skin.ink))
+            .buttonStyle(TouchButtonStyle())
+
+            Button {
+                open([.folder, .item], .inPlace)
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "folder")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("选一个文件夹（已解压的 sysdiagnose）")
+                        .font(Type.text(13.5, .medium))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 16)
+                .foregroundStyle(Skin.ink)
+                .frame(maxWidth: .infinity)
+                .frame(height: 44)
+                .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Skin.wash))
+            }
+            .buttonStyle(TouchButtonStyle())
+
+            if let inbox = Inbox.newest() {
+                Button {
+                    ingest(inbox)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "tray.and.arrow.down")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text("从收件箱再读一次：\(inbox.lastPathComponent)")
+                            .font(Type.mono(10))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundStyle(Skin.inkFaint)
+                    .padding(.vertical, 6)
+                }
+                .buttonStyle(.plain)
+            }
         }
-        .buttonStyle(TouchButtonStyle())
         .padding(.bottom, 18)
     }
 
@@ -248,6 +302,17 @@ struct ImportView: View {
                     .font(Type.text(12))
                     .foregroundStyle(Skin.inkSoft)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if !pickedLog.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(pickedLog.enumerated()), id: \.offset) { _, line in
+                        Text(line)
+                            .font(Type.mono(9))
+                            .foregroundStyle(Skin.inkFaint)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.top, 6)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
