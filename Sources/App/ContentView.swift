@@ -36,6 +36,8 @@ struct ContentView: View {
     @State private var showProcess = false
     @State private var showBattery = false
     @State private var showGlossary = false
+    @State private var showHardware = false
+    @State private var hardware: HardwareProfile?
     @AppStorage("appearance") private var appearance: Appearance = .system
 
     private var events: [LogEvent] { lab.report.events }
@@ -62,6 +64,9 @@ struct ContentView: View {
                     if let battery = lab.report.battery, battery.hasReading {
                         BatterySection(reading: battery) { showBattery = true }
                     }
+                    if let hardware {
+                        HardwareSection(profile: hardware) { showHardware = true }
+                    }
                     if let error = lab.report.error {
                         failure(error)
                     }
@@ -87,6 +92,15 @@ struct ContentView: View {
         .preferredColorScheme(appearance.scheme)
         .sensoryFeedback(.impact(weight: .medium), trigger: lab.running)
         .sensoryFeedback(.success, trigger: lab.report.events.count)
+        .onAppear {
+            if hardware == nil { hardware = HardwareProfile.read() }
+        }
+        .sheet(isPresented: $showHardware) {
+            if let hardware {
+                HardwareDetailView(profile: hardware)
+                    .preferredColorScheme(appearance.scheme)
+            }
+        }
         .sheet(isPresented: $showGlossary) {
             GlossaryView().preferredColorScheme(appearance.scheme)
         }
