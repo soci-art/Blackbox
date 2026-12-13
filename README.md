@@ -24,7 +24,7 @@
 
 ```sh
 xcodegen generate
-xcodebuild -project LogLab.xcodeproj -scheme LogLab \
+xcodebuild -project Blackbox.xcodeproj -scheme Blackbox \
   -configuration Release -sdk iphoneos ARCHS=arm64 \
   CODE_SIGNING_ALLOWED=NO
 ```
