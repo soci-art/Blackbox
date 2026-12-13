@@ -1,270 +1,437 @@
 import SwiftUI
 
+// MARK: - 状态
+
 @MainActor
 final class Lab: ObservableObject {
     @Published private(set) var report = LogReport()
     @Published private(set) var running = false
-    @Published private(set) var progress = ""
+    @Published private(set) var step = ""
+
+    var hasRun: Bool { !report.log.isEmpty || report.error != nil }
 
     func scan() {
         guard !running else { return }
         running = true
-        progress = "取得读取权限…"
-        let started = Date()
+        step = "正在取得读取权限"
         DispatchQueue.global(qos: .userInitiated).async {
             let result = LogScanner.scan { line in
-                DispatchQueue.main.async { self.progress = line }
+                DispatchQueue.main.async { self.step = line }
             }
             DispatchQueue.main.async {
                 self.report = result
                 self.running = false
-                let seconds = String(format: "%.1f", Date().timeIntervalSince(started))
-                self.progress = result.error ?? "完成 · \(result.events.count) 条事件 · \(seconds)s"
+                self.step = ""
             }
         }
     }
 }
 
+// MARK: - 主屏
+
 struct ContentView: View {
     @StateObject private var lab = Lab()
+    @State private var filter: LogKind?
     @State private var selected: AppSummary?
+    @State private var showProcess = false
+    @AppStorage("appearance") private var appearance: Appearance = .system
+
+    private var events: [LogEvent] { lab.report.events }
+    private var apps: [AppSummary] {
+        guard let filter else { return lab.report.apps }
+        return lab.report.apps.filter { ($0.counts[filter] ?? 0) > 0 }
+    }
+    private var buckets: [DayBucket] { Tape.buckets(events) }
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                Theme.background.ignoresSafeArea()
-                ScrollView {
-                    VStack(spacing: 14) {
-                        header
-                        actionCard
-                        if !lab.report.events.isEmpty {
-                            metrics
-                            appList
-                            footer
-                        }
-                        logCard
+        ZStack(alignment: .bottom) {
+            Skin.paper.ignoresSafeArea()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    header
+                    if lab.hasRun { tapeSection } else { introTape }
+                    if let error = lab.report.error {
+                        failure(error)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .padding(.bottom, 28)
+                    if !apps.isEmpty {
+                        filters
+                        appList
+                    } else if lab.hasRun && lab.report.error == nil {
+                        nothingFound
+                    }
+                    if lab.hasRun { processSection }
+                    footer
                 }
-                .scrollIndicators(.hidden)
+                .frame(maxWidth: Metric.maxWidth, alignment: .leading)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, Metric.margin)
+                .padding(.top, 18)
+                .padding(.bottom, 132)
             }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .navigationBar)
-            .sheet(item: $selected) { app in
-                AppDetailView(app: app,
-                              events: lab.report.events.filter { $0.groupKey == app.id })
-            }
+            .scrollIndicators(.hidden)
+
+            actionBar
+        }
+        .preferredColorScheme(appearance.scheme)
+        .sensoryFeedback(.impact(weight: .medium), trigger: lab.running)
+        .sensoryFeedback(.success, trigger: lab.report.events.count)
+        .sheet(item: $selected) { app in
+            AppDetailView(app: app,
+                          events: events.filter { $0.groupKey == app.id })
+                .preferredColorScheme(appearance.scheme)
         }
     }
+
+    // MARK: 顶上
 
     private var header: some View {
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("LOGLAB")
-                    .font(Theme.mono(10, .medium)).tracking(4)
-                    .foregroundStyle(Theme.signal)
-                Text("分析日志体检")
-                    .font(.system(size: 27, weight: .semibold))
-                    .foregroundStyle(Theme.text)
-                Text("崩溃 · 内存不足 · 卡死，按 app 归类")
-                    .font(Theme.mono(10))
-                    .foregroundStyle(Theme.dim)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center) {
+                Text("Blackbox")
+                    .font(Type.serif(32))
+                    .foregroundStyle(Skin.ink)
+                Spacer(minLength: 8)
+                appearanceMenu
             }
-            Spacer(minLength: 4)
-            Text(lab.running ? "读取中" : (lab.report.events.isEmpty ? "待机" : "已读取"))
-                .font(Theme.mono(10))
-                .foregroundStyle(lab.running ? Theme.caution : Theme.dim)
-                .padding(.horizontal, 10).padding(.vertical, 5)
-                .background(Capsule().fill(Color.white.opacity(0.06)))
-        }
-    }
-
-    private var actionCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(lab.progress.isEmpty ? "点一次，读出「设置 → 隐私与安全性 → 分析与改进」里的全部文件" : lab.progress)
-                .font(Theme.mono(11))
-                .foregroundStyle(lab.report.error == nil ? Theme.dim : Theme.refused)
+            Text(statusLine)
+                .font(Type.text(13))
+                .foregroundStyle(Skin.inkSoft)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.bottom, 22)
+    }
 
-            Button {
-                lab.scan()
-            } label: {
-                HStack {
-                    Image(systemName: lab.running ? "hourglass" : "waveform.path.ecg")
-                    Text(lab.running ? "读取中…" : "开始扫描")
-                        .font(Theme.mono(12, .medium))
+    private var statusLine: String {
+        if lab.running { return "正在读取…" }
+        guard lab.hasRun else { return "只读 · 这台机器上的崩溃、内存与卡死" }
+        if let error = lab.report.error { return error }
+        let apps = lab.report.apps.count
+        let files = lab.report.filesParsed
+        if events.isEmpty { return "读到 \(files) 个文件，其中没有事件记录" }
+        return "\(apps) 个 app · \(events.count) 条记录 · \(files) 个文件"
+    }
+
+    private var appearanceMenu: some View {
+        Menu {
+            Picker("外观", selection: $appearance) {
+                ForEach(Appearance.allCases) { option in
+                    Label(option.label, systemImage: option.symbol).tag(option)
                 }
-                .foregroundStyle(Theme.signal)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 13)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Theme.signal.opacity(0.10)))
             }
-            .buttonStyle(.plain)
-            .disabled(lab.running)
+            .pickerStyle(.inline)
+        } label: {
+            Image(systemName: appearance.symbol)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Skin.inkSoft)
+                .frame(width: 34, height: 34)
+                .background(Circle().fill(Skin.wash))
+                .contentShape(Circle())
         }
-        .padding(14)
-        .background(card)
+        .accessibilityLabel("外观")
     }
 
-    private var metrics: some View {
-        HStack(spacing: 10) {
-            metric("文件", "\(lab.report.filesParsed)", Theme.text)
-            metric("崩溃", "\(lab.report.crashCount)", Theme.refused)
-            metric("内存", "\(lab.report.jetsamCount)", Theme.memory)
-            metric("卡死", "\(lab.report.hangCount)", Theme.caution)
+    // MARK: 时间带
+
+    private var tapeSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !events.isEmpty {
+                TapeChart(buckets: buckets)
+                HStack {
+                    Text(Clock.mono.string(from: buckets.first?.date ?? Date()))
+                    Spacer()
+                    Text(Clock.mono.string(from: buckets.last?.date ?? Date()))
+                }
+                .font(Type.mono(10))
+                .foregroundStyle(Skin.inkFaint)
+
+                HStack(spacing: 14) {
+                    ForEach([LogKind.crash, .jetsam, .hang], id: \.self) { kind in
+                        HStack(spacing: 5) {
+                            ToneDot(kind: kind)
+                            Text("\(kind.title) \(lab.report.count(for: kind))")
+                                .font(Type.num(12))
+                                .foregroundStyle(Skin.inkSoft)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
         }
+        .padding(.bottom, 26)
     }
 
-    private func metric(_ title: String, _ value: String, _ tone: Color) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(title).font(Theme.mono(9)).foregroundStyle(Theme.dim)
-            Text(value).font(.system(size: 22, weight: .semibold, design: .rounded))
-                .foregroundStyle(tone)
+    private var introTape: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .bottom, spacing: 4) {
+                ForEach(0..<14, id: \.self) { _ in
+                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                        .fill(Skin.hairline)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 3)
+                }
+            }
+            .frame(height: 56, alignment: .bottom)
+
+            Text("这台机器还没有被读过")
+                .font(Type.serif(19))
+                .foregroundStyle(Skin.ink)
+            Text("点下面的按钮，一次读完「设置 → 隐私与安全性 → 分析与改进」里的全部分析文件，按 app 归类。")
+                .font(Type.text(13))
+                .foregroundStyle(Skin.inkSoft)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .padding(.bottom, 26)
+    }
+
+    // MARK: 出错
+
+    private func failure(_ message: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Skin.hang)
+                Text("读不到分析日志")
+                    .font(Type.text(15, .semibold))
+                    .foregroundStyle(Skin.ink)
+            }
+            Text(message)
+                .font(Type.text(13))
+                .foregroundStyle(Skin.inkSoft)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("在「设置 → 隐私与安全性 → 分析与改进」里打开「共享 iPhone 分析」，等它记下几条之后再读。")
+                .font(Type.text(13))
+                .foregroundStyle(Skin.inkFaint)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 11).padding(.horizontal, 12)
-        .background(card)
+        .background(RoundedRectangle(cornerRadius: Metric.corner, style: .continuous).fill(Skin.surface))
+        .overlay(RoundedRectangle(cornerRadius: Metric.corner, style: .continuous)
+            .strokeBorder(Skin.hairline, lineWidth: 1))
+        .padding(.bottom, 24)
     }
+
+    private var nothingFound: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("没有可归类的事件")
+                .font(Type.text(15, .semibold))
+                .foregroundStyle(Skin.ink)
+            Text("文件读到了，但里面没有崩溃、内存不足或卡死的记录。这台机器最近很稳。")
+                .font(Type.text(13))
+                .foregroundStyle(Skin.inkSoft)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.bottom, 24)
+    }
+
+    // MARK: 过滤
+
+    private var filters: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                chip(nil, label: "全部", count: events.count)
+                ForEach([LogKind.crash, .jetsam, .hang], id: \.self) { kind in
+                    chip(kind, label: kind.title, count: lab.report.count(for: kind))
+                }
+            }
+            .padding(.horizontal, Metric.margin)
+            .padding(.vertical, 2)
+        }
+        .scrollIndicators(.hidden)
+        .padding(.horizontal, -Metric.margin)
+        .padding(.bottom, 18)
+    }
+
+    private func chip(_ kind: LogKind?, label: String, count: Int) -> some View {
+        let active = filter == kind
+        return Button {
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                filter = filter == kind ? nil : kind
+            }
+        } label: {
+            HStack(spacing: 6) {
+                if let kind { ToneDot(kind: kind, size: 5) }
+                Text(label).font(Type.text(13, .medium))
+                Text("\(count)").font(Type.num(12)).opacity(0.6)
+            }
+            .foregroundStyle(active ? Skin.paper : Skin.inkSoft)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(Capsule().fill(active ? Skin.ink : Skin.wash))
+        }
+        .buttonStyle(TouchButtonStyle())
+        .disabled(count == 0 && !active)
+        .opacity(count == 0 && !active ? 0.45 : 1)
+    }
+
+    // MARK: 列表
 
     private var appList: some View {
-        VStack(spacing: 0) {
-            ForEach(Array(lab.report.apps.enumerated()), id: \.element.id) { index, app in
-                Button { selected = app } label: { appRow(app) }
-                    .buttonStyle(.plain)
-                if index < lab.report.apps.count - 1 {
-                    Rectangle().fill(Theme.hairline).frame(height: 1).padding(.leading, 46)
-                }
+        LazyVStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("按 app")
+                    .font(Type.text(13, .semibold))
+                    .foregroundStyle(Skin.inkSoft)
+                Spacer()
+                Text("\(apps.count)")
+                    .font(Type.num(12))
+                    .foregroundStyle(Skin.inkFaint)
+            }
+            .padding(.bottom, 6)
+
+            ForEach(apps) { app in
+                Button { selected = app } label: { row(app) }
+                    .buttonStyle(TouchButtonStyle())
             }
         }
-        .background(card)
+        .padding(.bottom, 10)
     }
 
-    private func appRow(_ app: AppSummary) -> some View {
-        HStack(spacing: 11) {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(dominant(app).opacity(0.16))
-                .frame(width: 32, height: 32)
-                .overlay(Image(systemName: dominant(app).symbol)
-                    .font(.system(size: 13))
-                    .foregroundStyle(Theme.tone(for: dominant(app))))
-            VStack(alignment: .leading, spacing: 3) {
-                Text(app.name).font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(Theme.text).lineLimit(1)
-                Text(app.breakdown).font(Theme.mono(10))
-                    .foregroundStyle(Theme.dim)
+    private func row(_ app: AppSummary) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(app.name)
+                    .font(Type.text(16, .medium))
+                    .foregroundStyle(Skin.ink)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text("\(app.total)")
+                    .font(Type.num(15, .semibold))
+                    .foregroundStyle(Skin.ink)
+                    .contentTransition(.numericText())
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Skin.inkFaint)
             }
-            Spacer(minLength: 6)
-            VStack(alignment: .trailing, spacing: 3) {
-                Text("\(app.total)").font(Theme.mono(13, .medium))
-                    .foregroundStyle(Theme.text)
-                if let date = app.lastSeen {
-                    Text(Self.day.string(from: date)).font(Theme.mono(9))
-                        .foregroundStyle(Theme.dim)
+            HStack(spacing: 8) {
+                Text(app.bundleID ?? "无 bundle id")
+                    .font(Type.mono(10))
+                    .foregroundStyle(Skin.inkFaint)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 4)
+                if let seen = app.lastSeen {
+                    Text(Clock.ago(seen))
+                        .font(Type.mono(10))
+                        .foregroundStyle(Skin.inkFaint)
                 }
             }
-            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(Theme.dim.opacity(0.5))
+            KindStrip(counts: app.counts)
+                .padding(.top, 2)
         }
-        .padding(.vertical, 10).padding(.horizontal, 12)
+        .padding(.vertical, 13)
         .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(app.name)，\(app.total) 条记录，\(app.breakdown)")
     }
 
-    private func dominant(_ app: AppSummary) -> LogKind {
-        if app.crashes >= app.jetsams && app.crashes >= app.hangs && app.crashes > 0 { return .crash }
-        if app.jetsams >= app.hangs && app.jetsams > 0 { return .jetsam }
-        if app.hangs > 0 { return .hang }
-        return .other
+    // MARK: 过程
+
+    private var processSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
+                    showProcess.toggle()
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Text("过程")
+                        .font(Type.text(12, .medium))
+                        .foregroundStyle(Skin.inkSoft)
+                    Text("\(lab.report.log.count) 行")
+                        .font(Type.mono(10))
+                        .foregroundStyle(Skin.inkFaint)
+                    Spacer()
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(Skin.inkFaint)
+                        .rotationEffect(.degrees(showProcess ? 180 : 0))
+                }
+                .padding(.vertical, 12)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if showProcess {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(lab.report.log.suffix(60).enumerated()), id: \.offset) { _, line in
+                        Text(line)
+                            .font(Type.mono(9.5))
+                            .foregroundStyle(Skin.inkFaint)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.bottom, 14)
+            }
+        }
     }
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if let oldest = lab.report.oldest, let newest = lab.report.newest {
-                Text("时间跨度 \(Self.day.string(from: oldest)) → \(Self.day.string(from: newest))")
+            if let span = Clock.span(lab.report.oldest, lab.report.newest) {
+                Text("记录跨度 \(span)")
             }
-            Text("只读：不修改、不删除任何系统文件 · hotd0g 提供读取权限")
+            Text("只读 · 不改动、不删除任何系统文件")
         }
-        .font(Theme.mono(9))
-        .foregroundStyle(Theme.dim.opacity(0.75))
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .font(Type.mono(9.5))
+        .foregroundStyle(Skin.inkFaint)
+        .padding(.top, 6)
     }
 
-    private var logCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("过程").font(Theme.mono(9, .medium)).tracking(1.2).foregroundStyle(Theme.dim)
-            ForEach(Array(lab.report.log.suffix(12).enumerated()), id: \.offset) { _, line in
-                Text(line).font(Theme.mono(9.5))
-                    .foregroundStyle(Theme.dim.opacity(0.9))
-                    .frame(maxWidth: .infinity, alignment: .leading)
+    // MARK: 底部动作
+
+    private var actionBar: some View {
+        VStack(spacing: 0) {
+            Rectangle().fill(Skin.hairline).frame(height: 1)
+            Button {
+                lab.scan()
+            } label: {
+                HStack(spacing: 8) {
+                    if lab.running {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(Skin.paper)
+                    } else {
+                        Image(systemName: "waveform.path.ecg")
+                            .font(.system(size: 14, weight: .semibold))
+                    }
+                    Text(lab.running ? shortStep : (lab.hasRun ? "重新读一遍" : "读取分析日志"))
+                        .font(Type.text(16, .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .contentTransition(.opacity)
+                }
+                .foregroundStyle(Skin.paper)
+                .frame(maxWidth: .infinity)
+                .frame(height: 52)
+                .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(Skin.ink))
             }
+            .buttonStyle(TouchButtonStyle())
+            .disabled(lab.running)
+            .padding(.horizontal, Metric.margin)
+            .padding(.top, 12)
+            .padding(.bottom, 6)
+            .frame(maxWidth: Metric.maxWidth + Metric.margin * 2)
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(card)
+        .frame(maxWidth: .infinity)
+        .background(.bar)
     }
 
-    private var card: some View {
-        RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.card)
+    private var shortStep: String {
+        let text = lab.step
+        if text.contains("grant") || text.contains("授权") { return "正在取得读取权限" }
+        if text.contains("解析") || text.contains("归类") { return "正在归类" }
+        if text.contains("完成") { return "完成" }
+        return text.isEmpty ? "正在读取" : String(text.prefix(28))
     }
-
-    private static let day: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "MM-dd"
-        return formatter
-    }()
 }
 
-struct AppDetailView: View {
-    let app: AppSummary
-    let events: [LogEvent]
-    @Environment(\.dismiss) private var dismiss
+// MARK: - 报告小工具
 
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    ForEach(events) { event in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Image(systemName: event.kind.symbol)
-                                    .foregroundStyle(Theme.tone(for: event.kind))
-                                Text(event.headline)
-                                    .font(.system(size: 13, weight: .medium))
-                                Spacer()
-                                if let date = event.date {
-                                    Text(Self.stamp.string(from: date))
-                                        .font(Theme.mono(9)).foregroundStyle(Theme.dim)
-                                }
-                            }
-                            if !event.detail.isEmpty {
-                                Text(event.detail).font(Theme.mono(10))
-                                    .foregroundStyle(Theme.dim)
-                            }
-                            Text(event.fileName).font(Theme.mono(9))
-                                .foregroundStyle(Theme.dim.opacity(0.6))
-                        }
-                        .padding(.vertical, 3)
-                    }
-                } header: {
-                    Text("\(events.count) 条事件")
-                }
-            }
-            .navigationTitle(app.name)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("关闭") { dismiss() }
-                }
-            }
-        }
-        .preferredColorScheme(.dark)
+extension LogReport {
+    func count(for kind: LogKind) -> Int {
+        events.reduce(0) { $0 + ($1.kind == kind ? 1 : 0) }
     }
-
-    private static let stamp: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "MM-dd HH:mm"
-        return formatter
-    }()
 }

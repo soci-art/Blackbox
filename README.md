@@ -6,6 +6,15 @@
 - **访问方式**：经 [hotd0g](https://github.com/lostfnm/hotd0g) 取得 `/private/var/mobile/Library` 的只读沙盒扩展，一次授权覆盖 `Logs/CrashReporter` 整个目录。
 - **签名要求**：`application-identifier` 必须以 `.<bundle id>` 结尾（精确 App ID = 你的 bundle id，或通配符 profile）。不匹配时 hotd0g 的连接会在 1 ms 内被拒。
 
+## 界面
+
+一套「飞行记录仪」的语汇，不是仪表盘堆卡片：
+
+- **时间带**：最近 14 天，一天一根竖条，按崩溃 / 内存 / 卡死比例堆叠。它是页面的标题，替代四个数字方块。
+- **每行 app 的分隔线就是数据**：那根 3pt 的横条按各类事件的比例上色，列表里没有一条装饰用的横线。
+- **两套皮肤**：浅色是「纸 + 墨」，深色是「石墨 + 暖白」，默认跟随系统，标题右侧可锁定浅色或深色。
+- **三种图标**：浅色、深色、着色（tinted），随系统外观自动切换。
+
 ## 数据来源
 
 `/private/var/mobile/Library/Logs/CrashReporter/`（含 `Retired/`）：
@@ -29,7 +38,13 @@ xcodebuild -project Blackbox.xcodeproj -scheme Blackbox \
   CODE_SIGNING_ALLOWED=NO
 ```
 
-产物是未签名 `.app`，自签打包成 ipa。
+产物是未签名 `.app`，自签打包成 ipa。Codemagic 工作流 `blackbox-ipa` 手动触发，不随推送自动出包。
+
+图标由 `tools/make_icons.py` 纯 Python 生成（不依赖 PIL），三版一次画出：
+
+```sh
+python3 tools/make_icons.py
+```
 
 ## 许可
 
