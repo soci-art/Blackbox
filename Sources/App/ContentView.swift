@@ -35,6 +35,7 @@ struct ContentView: View {
     @State private var selected: AppSummary?
     @State private var showProcess = false
     @State private var showBattery = false
+    @State private var showGlossary = false
     @AppStorage("appearance") private var appearance: Appearance = .system
 
     private var events: [LogEvent] { lab.report.events }
@@ -43,6 +44,12 @@ struct ContentView: View {
         return lab.report.apps.filter { ($0.counts[filter] ?? 0) > 0 }
     }
     private var buckets: [DayBucket] { Tape.buckets(events) }
+
+    /// 只在真的有这类记录时才给一颗胶囊，空类别不占位置。
+    private var visibleKinds: [LogKind] {
+        LogKind.allCases.filter { $0 == .crash || $0 == .jetsam || $0 == .hang
+            || lab.report.count(for: $0) > 0 }
+    }
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -80,6 +87,9 @@ struct ContentView: View {
         .preferredColorScheme(appearance.scheme)
         .sensoryFeedback(.impact(weight: .medium), trigger: lab.running)
         .sensoryFeedback(.success, trigger: lab.report.events.count)
+        .sheet(isPresented: $showGlossary) {
+            GlossaryView().preferredColorScheme(appearance.scheme)
+        }
         .sheet(isPresented: $showBattery) {
             if let battery = lab.report.battery {
                 BatteryDetailView(reading: battery)
@@ -102,7 +112,20 @@ struct ContentView: View {
                     .font(Type.serif(32))
                     .foregroundStyle(Skin.ink)
                 Spacer(minLength: 8)
-                appearanceMenu
+                HStack(spacing: 8) {
+                    Button { showGlossary = true } label: {
+                        Image(systemName: "info")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Skin.inkSoft)
+                            .frame(width: 34, height: 34)
+                            .background(Circle().fill(Skin.wash))
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(TouchButtonStyle())
+                    .accessibilityLabel("编号说明")
+
+                    appearanceMenu
+                }
             }
             Text(statusLine)
                 .font(Type.text(13))
@@ -249,7 +272,7 @@ struct ContentView: View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 chip(nil, label: "全部", count: events.count)
-                ForEach([LogKind.crash, .jetsam, .hang], id: \.self) { kind in
+                ForEach(visibleKinds, id: \.self) { kind in
                     chip(kind, label: kind.title, count: lab.report.count(for: kind))
                 }
             }

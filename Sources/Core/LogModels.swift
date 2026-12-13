@@ -12,7 +12,7 @@ enum LogKind: String, CaseIterable, Sendable {
         case .crash: return "崩溃"
         case .jetsam: return "内存不足"
         case .hang: return "卡死"
-        case .other: return "其他"
+        case .other: return "诊断"
         }
     }
 
@@ -38,6 +38,10 @@ struct LogEvent: Identifiable, Sendable {
     let fileName: String
     let fileSize: Int
     let bugType: String
+    /// 原始代号，界面上用来和说明书对照。
+    let exceptionType: String
+    let signalName: String
+    let termination: String
 
     /// Grouping key: the bundle id when the log names one, the process name
     /// otherwise. Jetsam events frequently arrive with neither, so the file name

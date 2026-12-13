@@ -6,6 +6,10 @@
 - **访问方式**：经 [hotd0g](https://github.com/lostfnm/hotd0g) 取得 `/private/var/mobile/Library` 的只读沙盒扩展，一次授权覆盖 `Logs/CrashReporter` 整个目录。
 - **签名要求**：`application-identifier` 必须以 `.<bundle id>` 结尾（精确 App ID = 你的 bundle id，或通配符 profile）。不匹配时 hotd0g 的连接会在 1 ms 内被拒。
 
+## 编号
+
+报告第一行的 `bug_type` 决定它是什么：`109/210/211` 崩溃、`288` 自旋、`298` 内存不足、`308/309` 卡死、`202` 诊断现场。app 里每一行记录都带编号和一句人话，标题右侧的 ⓘ 是完整对照表（还有 `exception.type`、信号、`termination.namespace`）。
+
 ## 界面
 
 一套「飞行记录仪」的语汇，不是仪表盘堆卡片：

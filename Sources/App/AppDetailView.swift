@@ -5,6 +5,7 @@ struct AppDetailView: View {
     let events: [LogEvent]
 
     @Environment(\.dismiss) private var dismiss
+    @State private var showGlossary = false
 
     private struct Day: Identifiable {
         let id: Int
@@ -53,8 +54,18 @@ struct AppDetailView: View {
             }
             .scrollIndicators(.hidden)
 
-            HStack {
+            HStack(spacing: 8) {
                 Spacer()
+                Button { showGlossary = true } label: {
+                    Image(systemName: "info")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(Skin.inkSoft)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(Skin.wash))
+                }
+                .buttonStyle(TouchButtonStyle())
+                .accessibilityLabel("编号说明")
+
                 Button { dismiss() } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 12, weight: .bold))
@@ -68,6 +79,7 @@ struct AppDetailView: View {
                 .accessibilityLabel("关闭")
             }
         }
+        .sheet(isPresented: $showGlossary) { GlossaryView() }
     }
 
     private var header: some View {
@@ -132,19 +144,36 @@ struct AppDetailView: View {
     }
 
     private func row(_ event: LogEvent) -> some View {
-        HStack(alignment: .top, spacing: 10) {
+        let meaning = LogCode.meaning(bugType: event.bugType,
+                                      exceptionType: event.exceptionType,
+                                      signalName: event.signalName,
+                                      termination: event.termination)
+        return HStack(alignment: .top, spacing: 10) {
             ToneDot(kind: event.kind, size: 7)
                 .padding(.top, 6)
 
-            VStack(alignment: .leading, spacing: 3) {
-                Text(event.headline)
-                    .font(Type.text(14.5, .medium))
-                    .foregroundStyle(Skin.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                if !event.detail.isEmpty {
-                    Text(event.detail)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(event.kind.title)
+                        .font(Type.text(14.5, .semibold))
+                        .foregroundStyle(Skin.ink)
+                    Text(event.bugType)
+                        .font(Type.mono(9.5))
+                        .foregroundStyle(Skin.inkFaint)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Capsule().fill(Skin.wash))
+                }
+                if let meaning {
+                    Text(meaning)
                         .font(Type.text(12))
                         .foregroundStyle(Skin.inkSoft)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if !event.detail.isEmpty {
+                    Text(event.detail)
+                        .font(Type.text(11.5))
+                        .foregroundStyle(Skin.inkFaint)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Text(event.fileName)

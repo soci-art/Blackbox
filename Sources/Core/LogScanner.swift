@@ -80,8 +80,7 @@ enum LogScanner {
                 $0.hasPrefix("Analytics-") && ($0.hasSuffix(".ips") || $0.hasSuffix(".synced"))
             }
             let diagnostics = names.filter { name in
-                guard name.hasSuffix(".ips") || name.hasSuffix(".synced")
-                        || name.hasSuffix(".log") else { return false }
+                guard name.hasSuffix(".ips") || name.hasSuffix(".synced") else { return false }
                 return !name.hasPrefix("Analytics-")
             }
             emit("\(directory)：\(names.count) 项，诊断 \(diagnostics.count)，日更 \(daily.count)")
@@ -178,25 +177,43 @@ enum LogScanner {
         let headerData = data[data.startIndex..<newline]
         let bodyData = data[data.index(after: newline)...]
 
-        let header = (try? JSONSerialization.jsonObject(with: headerData)) as? [String: Any] ?? [:]
+        guard let header = (try? JSONSerialization.jsonObject(with: headerData)) as? [String: Any],
+              header["bug_type"] != nil || header["timestamp"] != nil
+                || header["app_name"] != nil else {
+            // 不是两段式 JSON 的东西（旧式 .log、被截断的文件）不算事件。
+            return nil
+        }
         let body = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any] ?? [:]
 
         let bugType = (header["bug_type"] as? String)
             ?? (header["bug_type"] as? NSNumber).map { $0.stringValue } ?? "?"
         let kind = kindFor(bugType: bugType, body: body)
 
-        let process = (body["procName"] as? String)
-            ?? (header["app_name"] as? String)
-            ?? (header["name"] as? String)
-            ?? jetsamVictim(body)
-            ?? "-"
         let bundleID = (body["bundleInfo"] as? [String: Any])?["CFBundleIdentifier"] as? String
+            ?? (header["bundleInfo"] as? [String: Any])?["CFBundleIdentifier"] as? String
+
+        func clean(_ value: String?) -> String? {
+            guard let value, !value.isEmpty, value != "-", value != "?" else { return nil }
+            return value
+        }
+        let process = clean(body["procName"] as? String)
+            ?? clean((body["process"] as? [String: Any])?["name"] as? String)
+            ?? clean((body["incident"] as? [String: Any])?["procName"] as? String)
+            ?? clean(header["app_name"] as? String)
+            ?? clean(header["name"] as? String)
+            ?? clean(jetsamVictim(body))
+            ?? clean((path as NSString).lastPathComponent.split(separator: "-").first.map(String.init))
+            ?? "未知进程"
 
         let date = parseDate(header["timestamp"] as? String)
             ?? parseDate(body["captureTime"] as? String)
             ?? parseDate(body["date"] as? String)
 
         let (headline, detail) = describe(kind: kind, bugType: bugType, body: body)
+        let exception = (body["exception"] as? [String: Any])?["type"] as? String ?? ""
+        let signalName = (body["exception"] as? [String: Any])?["signal"] as? String ?? ""
+        let termination = ((body["termination"] as? [String: Any])?["namespace"] as? String)
+            ?? ((body["termination"] as? [String: Any])?["indicator"] as? String) ?? ""
 
         return LogEvent(id: (header["incident_id"] as? String) ?? (path as NSString).lastPathComponent,
                         kind: kind,
@@ -207,7 +224,10 @@ enum LogScanner {
                         detail: detail,
                         fileName: (path as NSString).lastPathComponent,
                         fileSize: size,
-                        bugType: bugType)
+                        bugType: bugType,
+                        exceptionType: exception,
+                        signalName: signalName,
+                        termination: termination)
     }
 
     private static func kindFor(bugType: String, body: [String: Any]) -> LogKind {
@@ -280,7 +300,8 @@ enum LogScanner {
         guard let text, !text.isEmpty else { return nil }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        for shape in ["yyyy-MM-dd HH:mm:ss.SS", "yyyy-MM-dd HH:mm:ss"] {
+        for shape in ["yyyy-MM-dd HH:mm:ss.SS Z", "yyyy-MM-dd HH:mm:ss Z",
+                      "yyyy-MM-dd HH:mm:ss.SS", "yyyy-MM-dd HH:mm:ss"] {
             formatter.dateFormat = shape
             if let date = formatter.date(from: text) { return date }
         }

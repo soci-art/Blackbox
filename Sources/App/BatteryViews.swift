@@ -129,7 +129,7 @@ struct BatteryCellBar: View {
                     .padding(3.5)
 
                 Rectangle()
-                    .fill(Skin.paper.opacity(0.55))
+                    .fill(Skin.inkFaint.opacity(0.9))
                     .frame(width: 1)
                     .offset(x: 3.5 + (width - 8) * 0.8)
             }
