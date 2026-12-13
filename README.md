@@ -1,43 +1,52 @@
 # Blackbox
 
-在手机上读「设置 → 隐私与安全性 → 分析与改进」里的全部分析日志：按 app 归类崩溃、内存不足（Jetsam）和卡死，并从每天一份的 `Analytics-*` 里读出电池底层遥测。
+> 一台手机上的「黑匣子」：只读地打开 iOS 的**分析数据**，把崩溃、内存不足、卡死按 app 归类，再从 `sysdiagnose` 里读出屏幕面板、电池电芯这类底层硬件标识。
 
-- **只读**：不修改、不删除任何系统文件。
-- **访问方式**：经 [hotd0g](https://github.com/lostfnm/hotd0g) 取得 `/private/var/mobile/Library` 的只读沙盒扩展，一次授权覆盖 `Logs/CrashReporter` 整个目录。
-- **签名要求**：`application-identifier` 必须以 `.<bundle id>` 结尾（精确 App ID = 你的 bundle id，或通配符 profile）。不匹配时 hotd0g 的连接会在 1 ms 内被拒。
+全部读取走 [hotd0g](https://github.com/lostfnm/hotd0g) 拿到的只读沙盒扩展，**不写、不删任何系统文件**，也不需要越狱。
 
-## 编号
+---
 
-报告第一行的 `bug_type` 决定它是什么：`109/210/211` 崩溃、`288` 自旋、`298` 内存不足、`308/309` 卡死、`202` 诊断现场。app 里每一行记录都带编号和一句人话，标题右侧的 ⓘ 是完整对照表（还有 `exception.type`、信号、`termination.namespace`）。
+## 能做什么
 
-## 界面
+**App 页 —— 事故清单**
+- 按 app 归类崩溃（`bug_type` 109/210/211）、内存不足（298）、卡死（308/309/288）
+- 顶部一条 14 天的时间带，按类型堆叠，一眼看出这台机器最近在什么时候出过事
+- 每条事件都带编号和一句人话（`309` → 主线程长时间不响应，被判定挂起），标题栏 ⓘ 是完整对照表
 
-一套「飞行记录仪」的语汇，不是仪表盘堆卡片：
+**事件页 —— 时间线**
+- 把每一份文件里的事件摊平成按天分组的时间线，点开能看到它来自哪一份 `.ips`
 
-- **时间带**：最近 14 天，一天一根竖条，按崩溃 / 内存 / 卡死比例堆叠。它是页面的标题，替代四个数字方块。
-- **每行 app 的分隔线就是数据**：那根 3pt 的横条按各类事件的比例上色，列表里没有一条装饰用的横线。
-- **两套皮肤**：浅色是「纸 + 墨」，深色是「石墨 + 暖白」，默认跟随系统，标题右侧可锁定浅色或深色。
-- **三种图标**：浅色、深色、着色（tinted），随系统外观自动切换。
-- **电池**：一格电池画出真实保持率，下面是一张表——循环、内阻、电芯来源、温度；点进去还有 Ra 内阻表、每日满充容量趋势和全部原始字段。
+**文件页 —— 证据**
+- 磁盘上每一份分析日志都在清单里，解析失败的也留位置（标「未解析」）
+- 同名文件按前缀归组（`JetsamEvent-*` → `JetsamEvent`），组 → 文件 → 明细三级，几千份也不卡
 
-## 设备
+**电池页 —— 容量与健康**
+- 真实保持率（满充 ÷ 这块电芯自己的历史峰值，永远 ≤ 100%）
+- 循环次数、内阻 Ra 表、Qtrend、温度、电芯是否原装、生产周
+- 数据来自每天的 `Analytics-*.ips`
 
-「设备」一段读的是系统本身的接口（`sysctl`、`UIScreen`、`FileManager`、`AVCaptureDevice`）：机型、型号标识、系统与内核、内存、存储、屏幕逻辑尺寸/物理像素/刷新率/色域、摄像头位置与镜头类型、热状态。
+**硬件页 —— 设备与水印**
+- 机型 / 内存 / 存储 / 屏幕尺寸与刷新率 / 摄像头镜头类型 —— 系统接口直接读
+- **面板厂商**：从 `sysdiagnose` 的 `raw-panel-serial-number` 前缀对照（`G9N` → 三星显示）
+- 面板序列号、盖板序列号、光感序列号、内存颗粒厂商、Wi-Fi 芯片编号、电芯序列号与厂商码
+- 导入一次就记住，不必每次重来
 
-**读不到的部分也写在界面上**：屏幕面板厂商（BOE / 三星 / LG）只存在于内核 IORegistry 对象，没有文件也没有公开 API；摄像头的传感器与模组供应商同样不公开。这里不拿型号去猜。
+## 导入 sysdiagnose
 
-## 数据来源
+硬件标识不在 CrashReporter 那批固定文件里，在 `sysdiagnose` 包的 `ioreg/IODeviceTree.txt` 里。
 
-`/private/var/mobile/Library/Logs/CrashReporter/`（含 `Retired/`）：
+1. **触发**：按住右侧电源键不放，同时按一下音量加和音量减，保持约 1 秒；或辅助触控里把某一项换成「分析」，点圆点触发
+2. **等** 5–10 分钟生成
+3. **取**：设置 → 隐私与安全性 → 分析与改进 → 分析数据 → 搜索 `sysdiagnose` → 分享 → 存储到「文件」
+4. **导**：硬件页 → 导入分析文件 → 选那个 `.tar.gz`（app 自己解 gzip + tar，不用先解压）
 
-| 后缀 / bug_type | 含义 |
-|---|---|
-| `*.ips` + `bug_type=109/210` | 应用崩溃 |
-| `*.ips` + `bug_type=298` | 内存不足（Jetsam），含被杀的进程与内存压力 |
-| `*.ips` + `bug_type=309/288` | 卡死 / 自旋 |
-| `Analytics-YYYY-MM-DD-*` | 每日汇总，`last_value_*` 里是电池 gas gauge 遥测 |
+包很大（几百 MB）也不怕：解包是流式的，只收 `ioreg` / 设备树 / `Analytics-*` 这类有小体积上限的文件，解析在后台线程跑。
 
-`.ips` 是两段 JSON：第一行 header（`bug_type`、`timestamp`），空行之后是报告主体（`procName`、`bundleInfo.CFBundleIdentifier`、`exception`、`processes`）。
+## 安装
+
+Release 里是**未签名** ipa，需要自行签名后安装（SideStore / AltStore / Xcode / 自签工具均可）。
+
+签名有个硬要求：`application-identifier` 必须以 `.<bundle id>` 结尾，也就是用**通配符 profile** 签，或者让 bundle id 等于 profile 里的精确 App ID。不匹配时 hotd0g 的连接会在 1 ms 内被拒，页面会停在「读不到分析日志」。
 
 ## 构建
 
@@ -50,14 +59,23 @@ xcodebuild -project Blackbox.xcodeproj -scheme Blackbox \
   CODE_SIGNING_ALLOWED=NO
 ```
 
-产物是未签名 `.app`，自签打包成 ipa。Codemagic 工作流 `blackbox-ipa` 手动触发，不随推送自动出包。
+CI 用 Codemagic（`codemagic.yaml` 的 `blackbox-ipa` 工作流，手动触发），产物是未签名 ipa。
 
-图标由 `tools/make_icons.py` 纯 Python 生成（不依赖 PIL），三版一次画出：
+图标由 `tools/make_icons.py` 纯 Python 生成（不依赖 PIL），一次画出亮色 / 暗色 / 着色三版：
 
 ```sh
 python3 tools/make_icons.py
 ```
 
+## 关于「面板厂商」这类判断
+
+- 前缀对照表是社区长期积累的经验映射，**不是 Apple 官方字段**，界面上会标明出处
+- 表里没有的前缀只显示原始序列号，不硬编一个厂商名
+- 摄像头传感器与模组厂商、NAND 闪存供应商在用户态读不到，界面上直接写「读不到」，不按机型推测
+
 ## 许可
 
-GPL-3.0。电池解析（`Sources/Core/BatteryReader.swift`）移植自 [huami1314/BattLab](https://github.com/huami1314/BattLab)（GPL-3.0）。`Sources/Access/Hotd0gShim.{h,m}` 来自 [huami1314/BattLab](https://github.com/huami1314/BattLab)（GPL-3.0），后者移植自 [lostfnm/hotd0g](https://github.com/lostfnm/hotd0g)。
+GPL-3.0。
+
+- `Sources/Access/Hotd0gShim.{h,m}` 来自 [huami1314/BattLab](https://github.com/huami1314/BattLab)（GPL-3.0），后者移植自 [lostfnm/hotd0g](https://github.com/lostfnm/hotd0g)
+- 电池遥测的解析思路同样来自 BattLab
