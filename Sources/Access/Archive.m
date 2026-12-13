@@ -102,19 +102,30 @@ static NSString *bb_trim(NSString *text) {
             [NSCharacterSet characterSetWithCharactersInString:@"\0\n\r "]];
 }
 
-/// 只收有信息量的文本类文件，二进制大件（图片、.trace、.spx）直接跳过。
+/// 只收真正可能带硬件标识的那几类。
+///
+/// 之前放得太宽（所有 .plist/.txt），结果 sysdiagnose 前 250 份全是
+/// FileProvider 的 NSKeyedArchiver plist，摊出来是 `{`、`<FPDomain:0x…>`
+/// 这种垃圾，把 ioreg 挤出了配额。
 static int bb_wanted(const char *name) {
     if (!name || !name[0]) { return 0; }
-    const char *dot = strrchr(name, '.');
-    if (dot) {
-        if (strcasecmp(dot, ".txt") == 0 || strcasecmp(dot, ".plist") == 0
-            || strcasecmp(dot, ".json") == 0 || strcasecmp(dot, ".ips") == 0
-            || strcasecmp(dot, ".synced") == 0 || strcasecmp(dot, ".log") == 0
-            || strcasecmp(dot, ".ioreg") == 0 || strcasecmp(dot, ".xml") == 0) {
-            return 1;
-        }
-    }
-    return strcasestr(name, "ioreg") != NULL;
+
+    // 1) ioreg / 设备树：面板、相机模组这些标识就在这里
+    if (strcasestr(name, "ioreg") != NULL) { return 1; }
+    if (strcasestr(name, "IODeviceTree") != NULL) { return 1; }
+    if (strcasestr(name, "IOService") != NULL) { return 1; }
+    if (strcasestr(name, "DeviceTree") != NULL) { return 1; }
+
+    // 2) 电池：每天的 Analytics
+    const char *base = strrchr(name, '/');
+    base = base ? base + 1 : name;
+    if (strncmp(base, "Analytics-", 10) == 0) { return 1; }
+
+    // 3) 机型与系统
+    if (strcasecmp(base, "SystemVersion.txt") == 0) { return 1; }
+    if (strcasestr(base, "sysdiagnose.log") != NULL) { return 1; }
+
+    return 0;
 }
 
 NSDictionary<NSString *, NSData *> *BBExtractArchiveAtPath(NSString *path,
