@@ -1,10 +1,10 @@
-name: LogLab
+name: Blackbox
 options:
   bundleIdPrefix: com.sociart
   deploymentTarget:
     iOS: "16.0"
 targets:
-  LogLab:
+  Blackbox:
     type: application
     platform: iOS
     sources:
@@ -15,11 +15,11 @@ targets:
       path: Sources/Info.plist
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.sociart.loglab
+        PRODUCT_BUNDLE_IDENTIFIER: com.sociart.blackbox
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.0"
-        SWIFT_OBJC_BRIDGING_HEADER: Sources/Access/LogLab-Bridging-Header.h
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/Access/Blackbox-Bridging-Header.h
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGNING_ALLOWED: "NO"
         CODE_SIGNING_REQUIRED: "NO"

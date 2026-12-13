@@ -1,13 +1,13 @@
-# LogLab — 手动构建。刻意不写 triggering，推代码不会自动出包。
+# Blackbox — 手动构建。刻意不写 triggering，推代码不会自动出包。
 workflows:
-  loglab-ipa:
-    name: LogLab (manual)
+  blackbox-ipa:
+    name: Blackbox (manual)
     instance_type: mac_mini_m2
     max_build_duration: 40
     environment:
       xcode: latest
       vars:
-        SCHEME: LogLab
+        SCHEME: Blackbox
     scripts:
       - name: XcodeGen
         script: |
@@ -20,7 +20,7 @@ workflows:
         script: |
           set -e
           xcodebuild \
-            -project LogLab.xcodeproj \
+            -project Blackbox.xcodeproj \
             -scheme "$SCHEME" \
             -configuration Release \
             -sdk iphoneos \
@@ -40,5 +40,5 @@ workflows:
           zip -qry "$SCHEME-unsigned.ipa" Payload
           ls -lh "$SCHEME-unsigned.ipa"
     artifacts:
-      - LogLab-unsigned.ipa
+      - Blackbox-unsigned.ipa
       - build/Build/Products/Release-iphoneos/*.dSYM
