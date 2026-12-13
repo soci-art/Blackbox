@@ -54,6 +54,9 @@ struct ImportView: View {
                     if showHelp { help }
                     localSection
                     picker
+                    if let result, !panelHits(result).isEmpty {
+                        panelCard(result)
+                    }
                     if busy {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small)
@@ -473,6 +476,46 @@ struct ImportView: View {
             Text("满充 \(reading.nominalCapacity.map { "\($0) mAh" } ?? "—") · 设计 \(reading.designCapacity.map { "\($0) mAh" } ?? "—") · 内阻 \(reading.weightedRa.map { "\($0) mΩ" } ?? "—")")
                 .font(Type.mono(9.5))
                 .foregroundStyle(Skin.inkFaint)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Metric.corner, style: .continuous).fill(Skin.surface))
+        .overlay(RoundedRectangle(cornerRadius: Metric.corner, style: .continuous)
+            .strokeBorder(Skin.hairline, lineWidth: 1))
+        .padding(.bottom, 14)
+    }
+
+    private func panelHits(_ result: AnalyticsImporter.Result) -> [AnalyticsImporter.Field] {
+        result.fields.filter {
+            let key = $0.key.lowercased()
+            return key.contains("panel") || key.contains("vendor")
+                || key.contains("manufacturer")
+        }
+    }
+
+    private func panelCard(_ result: AnalyticsImporter.Result) -> some View {
+        let hits = panelHits(result)
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("面板 / 厂商")
+                .font(Type.text(12, .semibold))
+                .foregroundStyle(Skin.inkFaint)
+            ForEach(hits.prefix(12)) { field in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(field.key)
+                        .font(Type.mono(9))
+                        .foregroundStyle(Skin.inkFaint)
+                        .lineLimit(2)
+                    Text(field.value)
+                        .font(Type.mono(10.5))
+                        .foregroundStyle(Skin.ink)
+                        .lineLimit(2)
+                }
+            }
+            if hits.count > 12 {
+                Text("还有 \(hits.count - 12) 条，用下面的搜索看")
+                    .font(Type.mono(9))
+                    .foregroundStyle(Skin.inkFaint)
+            }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)

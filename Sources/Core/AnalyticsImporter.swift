@@ -30,9 +30,9 @@ enum AnalyticsImporter {
         var battery: BatteryReading?
     }
 
-    static let maximumBytes = 48 * 1024 * 1024
-    static let maximumFileBytes = 12 * 1024 * 1024
-    static let maximumEntryBytes = 8 * 1024 * 1024
+    static let maximumBytes = 96 * 1024 * 1024
+    static let maximumFileBytes = 16 * 1024 * 1024
+    static let maximumEntryBytes = 16 * 1024 * 1024
     static let maximumFiles = 900
     static let maximumFields = 6000
 
@@ -62,7 +62,7 @@ enum AnalyticsImporter {
             let extracted = BBExtractArchiveAtPath(url.path,
                                                    UInt(maximumEntryBytes),
                                                    UInt(maximumBytes),
-                                                   120) as? [String: Data]
+                                                   200) as? [String: Data]
 
             if let entries = extracted, !entries.isEmpty {
                 // 压缩包：解开后每一份都当成一个文件来读
@@ -71,7 +71,8 @@ enum AnalyticsImporter {
                 result.fileCount = entries.count
                 for (name, content) in entries {
                     if result.fields.count >= maximumFields { break }
-                    guard let fields = parseData(content, base: name), !fields.isEmpty else { continue }
+                    let focus = name.lowercased().contains("ioreg")
+                    guard let fields = parseData(content, base: name, focus: focus), !fields.isEmpty else { continue }
                     result.fields.append(contentsOf: fields)
                     result.parsedFiles += 1
                     result.byteCount += content.count
@@ -179,7 +180,8 @@ enum AnalyticsImporter {
             result.fileCount += 1
             let relative = url.path.replacingOccurrences(of: root.path, with: "")
             guard let data = readAll(url) else { continue }
-            if let fields = parseData(data, base: relative), !fields.isEmpty {
+            let focus = relative.lowercased().contains("ioreg")
+            if let fields = parseData(data, base: relative, focus: focus), !fields.isEmpty {
                 result.fields.append(contentsOf: fields)
                 result.parsedFiles += 1
                 total += data.count
@@ -200,7 +202,7 @@ enum AnalyticsImporter {
 
     // MARK: - 单份内容
 
-    private static func parseData(_ data: Data, base: String) -> [Field]? {
+    private static func parseData(_ data: Data, base: String, focus: Bool = false) -> [Field]? {
         guard !data.isEmpty else { return nil }
         var fields: [Field] = []
 
@@ -229,11 +231,18 @@ enum AnalyticsImporter {
         guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1)
         else { return nil }
 
+        let keywords = ["panel", "display", "vendor", "manufacturer", "sensor", "camera",
+                        "lcd", "oled", "backlight", "serial", "product", "model", "board",
+                        "chip", "soc", "nits", "gamut"]
         var count = 0
         for raw in text.split(separator: "\n", omittingEmptySubsequences: true) {
-            if count >= 1500 { break }
+            if count >= (focus ? 4000 : 1500) { break }
             let line = raw.trimmingCharacters(in: .whitespaces)
             guard !line.isEmpty else { continue }
+            if focus {
+                let lower = line.lowercased()
+                guard keywords.contains(where: { lower.contains($0) }) else { continue }
+            }
             if let range = line.range(of: " = ") {
                 fields.append(Field(id: base, key: fieldKey(String(line[line.startIndex..<range.lowerBound]), base),
                                     value: String(line[range.upperBound...]), category: ""))
