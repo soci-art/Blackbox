@@ -1172,3 +1172,4 @@ NSDictionary *hd_set_file_locked(NSString *path, BOOL locked) {
     }
     return @{ @"ok": @YES, @"stage": @"done", @"locked": @(nowLocked) };
 }
+

@@ -77,5 +77,5 @@ python3 tools/make_icons.py
 
 GPL-3.0。
 
-- `Sources/Access/Hotd0gShim.{h,m}` 取自 [huami1314/BattLab](https://github.com/huami1314/BattLab)（GPL-3.0），上游是 [lostfnm/hotd0g](https://github.com/lostfnm/hotd0g)
+- `Sources/Access/Hotd0gShim.{h,m}` 取自 [huami1314/Facet](https://github.com/huami1314/Facet)（GPL-3.0），它又来自 [huami1314/BattLab](https://github.com/huami1314/BattLab)，上游是 [lostfnm/hotd0g](https://github.com/lostfnm/hotd0g)
 - 电池遥测的解析思路同样来自 BattLab
