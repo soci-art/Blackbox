@@ -13,6 +13,19 @@ targets:
           - Info.plist
     info:
       path: Sources/Info.plist
+      # XcodeGen 会用这里重写 Info.plist，所以自定义项必须写在这，不能只写文件。
+      properties:
+        CFBundleDisplayName: Blackbox
+        CFBundleShortVersionString: "0.2.0"
+        CFBundleVersion: "2"
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.sociart.blackbox
