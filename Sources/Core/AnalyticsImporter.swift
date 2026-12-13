@@ -2,10 +2,10 @@ import Foundation
 
 /// 把一份「分析数据」文件——或者一个 sysdiagnose 包——摊平成可搜索的字段表。
 ///
-/// 三种输入：
-/// - **sysdiagnose 包**（文件夹）：里面有 ioreg、plist、txt 几百上千份，
-///   硬件配置（显示、相机、传感器）就散在这些文件里。这里整包遍历。
-/// - **Analytics-*.ips**：一个巨大的 JSON；崩溃/卡死报告：第一行 header 加报告体。
+/// 四种输入：
+/// - **`.tar.gz` / `.tar`**：sysdiagnose 落盘就是这个。先 zlib 解压再拆 tar。
+/// - **文件夹**：解压后的同一种东西。
+/// - **Analytics-*.ips**：一个巨大的 JSON；崩溃/卡死报告：header 加报告体。
 /// - **普通文本 / plist**：按 `key = value` 或 `key: value` 抽。
 ///
 /// 读不到的字段就让它读不到——不按机型去猜厂家。
@@ -26,6 +26,7 @@ enum AnalyticsImporter {
         var log: [String] = []
         var truncated = false
         var isBundle = false
+        var wasArchive = false
         var battery: BatteryReading?
     }
 
@@ -43,7 +44,7 @@ enum AnalyticsImporter {
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
 
-        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
+        let values = try? url.resourceValues(forKeys: [.isDirectoryKey])
         let isDirectory = values?.isDirectory ?? false
         result.isBundle = isDirectory
 
@@ -54,11 +55,27 @@ enum AnalyticsImporter {
                 result.battery = BatteryReader.read(paths: analytics, log: { _ in })
             }
         } else {
+            let data = readAll(url)
             result.fileCount = 1
-            if let fields = parseFile(url, base: ""), !fields.isEmpty {
+
+            if let entries = BBExpandArchive(data), !entries.isEmpty {
+                // 压缩包：解开后每一份都当成一个文件来读
+                result.wasArchive = true
+                result.isBundle = true
+                result.fileCount = entries.count
+                for (name, content) in entries {
+                    if result.fields.count >= maximumFields { break }
+                    guard let fields = parseData(content, base: name), !fields.isEmpty else { continue }
+                    result.fields.append(contentsOf: fields)
+                    result.parsedFiles += 1
+                    result.byteCount += content.count
+                }
+                result.battery = batteryFrom(entries)
+                result.log.append("压缩包解开 \(entries.count) 份")
+            } else if let fields = parseData(data, base: ""), !fields.isEmpty {
                 result.fields = fields
                 result.parsedFiles = 1
-                result.byteCount = (values?.fileSize ?? 0)
+                result.byteCount = data.count
             } else {
                 result.log.append("这份文件里没有可读的字段")
             }
@@ -75,7 +92,35 @@ enum AnalyticsImporter {
         return result
     }
 
+    private static func readAll(_ url: URL) -> Data {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return Data() }
+        defer { try? handle.close() }
+        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
+        return handle.readData(ofLength: min(size == 0 ? maximumBytes : size, maximumBytes))
+    }
+
     /// 包里那些 `Analytics-*`：电池那套解析可以直接跑在上面。
+    /// 归档里的内容是内存里的 Data，所以先落到临时目录再交给 BatteryReader（它按路径读）。
+    private static func batteryFrom(_ entries: [String: Data]) -> BatteryReading? {
+        let analytics = entries.filter { name, _ in
+            (name as NSString).lastPathComponent.hasPrefix("Analytics-")
+        }
+        guard !analytics.isEmpty else { return nil }
+
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("bb-import-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        var paths: [String] = []
+        for (name, content) in analytics.prefix(60) {
+            let file = dir.appendingPathComponent((name as NSString).lastPathComponent)
+            try? content.write(to: file)
+            paths.append(file.path)
+        }
+        return BatteryReader.read(paths: paths, log: { _ in })
+    }
+
     private static func analyticsFiles(in root: URL) -> [String] {
         let manager = FileManager.default
         guard let enumerator = manager.enumerator(at: root, includingPropertiesForKeys: nil,
@@ -110,31 +155,23 @@ enum AnalyticsImporter {
             budget -= size
             result.fileCount += 1
             let relative = url.path.replacingOccurrences(of: root.path, with: "")
-            if let fields = parseFile(url, base: relative), !fields.isEmpty {
+            let data = readAll(url)
+            if let fields = parseData(data, base: relative), !fields.isEmpty {
                 result.fields.append(contentsOf: fields)
                 result.parsedFiles += 1
-                total += size
+                total += data.count
             }
         }
         result.byteCount = total
     }
 
-    // MARK: - 单个文件
+    // MARK: - 单份内容
 
-    private static func parseFile(_ url: URL, base: String) -> [Field]? {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
-        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
-        let data = handle.readData(ofLength: min(size == 0 ? maximumFileBytes : size, maximumFileBytes))
-        try? handle.close()
+    private static func parseData(_ data: Data, base: String) -> [Field]? {
         guard !data.isEmpty else { return nil }
-
         var fields: [Field] = []
-        func add(_ path: String, _ value: String) {
-            let key = base.isEmpty ? path : "\(base)│\(path)"
-            fields.append(Field(id: key, key: key, value: value, category: ""))
-        }
 
-        // 1) JSON（整体、两段式 .ips、逐行 JSONL）
+        // 1) JSON（整体、两段式 .ips、逐行 JSONL 的头部）
         if let object = try? JSONSerialization.jsonObject(with: data) {
             flatten(object, path: "", into: &fields, depth: 0, prefix: base)
             return fields.isEmpty ? nil : fields
@@ -154,8 +191,8 @@ enum AnalyticsImporter {
             if !fields.isEmpty { return fields }
         }
 
-        // 3) 文本：`key = value` / `key: value`，或者 ioreg 那种多级缩进
-        guard !data.contains(0) else { return nil }   // 二进制跳过
+        // 3) 文本：`key = value` / `key: value`
+        guard !data.contains(0) else { return nil }
         guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1)
         else { return nil }
 
@@ -165,12 +202,14 @@ enum AnalyticsImporter {
             let line = raw.trimmingCharacters(in: .whitespaces)
             guard !line.isEmpty else { continue }
             if let range = line.range(of: " = ") {
-                add(String(line[line.startIndex..<range.lowerBound]), String(line[range.upperBound...]))
+                fields.append(Field(id: base, key: fieldKey(String(line[line.startIndex..<range.lowerBound]), base),
+                                    value: String(line[range.upperBound...]), category: ""))
                 count += 1
             } else if let range = line.range(of: ": ") {
                 let key = String(line[line.startIndex..<range.lowerBound])
                 if key.count < 120 {
-                    add(key, String(line[range.upperBound...]))
+                    fields.append(Field(id: base, key: fieldKey(key, base),
+                                        value: String(line[range.upperBound...]), category: ""))
                     count += 1
                 }
             }
@@ -192,18 +231,18 @@ enum AnalyticsImporter {
                 flatten(child, path: "\(path)[\(index)]", into: &fields, depth: depth + 1, prefix: prefix)
             }
         case let number as NSNumber:
-            fields.append(Field(id: path, key: key(path, prefix), value: number.stringValue, category: ""))
+            fields.append(Field(id: path, key: fieldKey(path, prefix), value: number.stringValue, category: ""))
         case let text as String:
-            fields.append(Field(id: path, key: key(path, prefix), value: text, category: ""))
+            fields.append(Field(id: path, key: fieldKey(path, prefix), value: text, category: ""))
         case let date as Date:
-            fields.append(Field(id: path, key: key(path, prefix),
+            fields.append(Field(id: path, key: fieldKey(path, prefix),
                                 value: ISO8601DateFormatter().string(from: date), category: ""))
         default:
-            fields.append(Field(id: path, key: key(path, prefix), value: "\(value)", category: ""))
+            fields.append(Field(id: path, key: fieldKey(path, prefix), value: "\(value)", category: ""))
         }
     }
 
-    private static func key(_ path: String, _ prefix: String) -> String {
+    private static func fieldKey(_ path: String, _ prefix: String) -> String {
         prefix.isEmpty ? path : "\(prefix)│\(path)"
     }
 

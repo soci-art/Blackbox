@@ -83,7 +83,7 @@ struct ImportView: View {
                 .accessibilityLabel("关闭")
             }
         }
-        .sheet(isPresented: $picking) {
+        .fullScreenCover(isPresented: $picking) {
             DocumentPicker(types: [.folder, .item, .data, .text]) { urls in
                 picking = false
                 guard let url = urls.first else { return }
@@ -101,7 +101,7 @@ struct ImportView: View {
         let parsed = AnalyticsImporter.parse(url: url)
         result = parsed
         if parsed.fields.isEmpty {
-            error = "这里没有可读的字段。sysdiagnose 若是 .tar.gz，先在「文件」里解压成文件夹再导入。"
+            error = "这里没有可读的字段。若它既不是 .tar.gz / .tar，也不是 sysdiagnose 的内容，就换个文件试试。"
         } else {
             query = ""
             category = nil
@@ -167,8 +167,8 @@ struct ImportView: View {
                     .foregroundStyle(Skin.inkFaint)
                 step("1", "设置 → 隐私与安全性 → 分析与改进 → 分析数据。")
                 step("2", "搜索框里输入 sysdiagnose。")
-                step("3", "点进去 → 右上角分享 → 存储到「文件」。")
-                step("4", "回到这里，点下面的「选一个包」。")
+                step("3", "点进去 → 右上角分享 → 存储到「文件」（那份通常是 .tar.gz）。")
+                step("4", "回到这里，点下面的「选一个包」。.tar.gz 直接选，不用先解压。")
 
 
                 Text("sysdiagnose 会在一段时间后被系统自动清理；另存到「文件」的副本要自己管。它只能说明文件里写的硬件配置是什么，不能证明配件有没有被换过。")
