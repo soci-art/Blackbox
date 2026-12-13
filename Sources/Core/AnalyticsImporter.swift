@@ -76,6 +76,10 @@ enum AnalyticsImporter {
                 result.fields = fields
                 result.parsedFiles = 1
                 result.byteCount = data.count
+                // 单份 Analytics 就是电池遥测的来源，别等整包才跑。
+                if url.lastPathComponent.hasPrefix("Analytics-") {
+                    result.battery = BatteryReader.read(paths: [url.path], log: { _ in })
+                }
             } else {
                 result.log.append("这份文件里没有可读的字段")
             }

@@ -115,7 +115,7 @@ struct ImportView: View {
                 .font(Type.serif(27))
                 .foregroundStyle(Skin.ink)
                 .padding(.trailing, 44)
-            Text("屏幕面板、相机模组这些标识写在 sysdiagnose 包里。这里整包摊开，按字段看。")
+            Text("电池数据在每天的 Analytics-*.ips 里；屏幕、相机这些标识在 sysdiagnose 包里。两种都能导。")
                 .font(Type.text(13))
                 .foregroundStyle(Skin.inkSoft)
                 .fixedSize(horizontal: false, vertical: true)
