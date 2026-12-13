@@ -84,9 +84,9 @@ enum LogCode {
     static func meaning(bugType: String,
                         exceptionType: String,
                         signalName: String,
-                        termination: String) -> String? {
+                        terminationNamespace: String) -> String? {
         if let text = exception(exceptionType) { return text }
-        if let text = termination(termination) { return text }
+        if let text = termination(terminationNamespace) { return text }
         if let text = incident(bugType) { return text }
         if let text = signal(signalName) { return text }
         if !bugType.isEmpty, bugType != "?" {

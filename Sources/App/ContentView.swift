@@ -27,18 +27,42 @@ final class Lab: ObservableObject {
     }
 }
 
-// MARK: - 主屏
+// MARK: - 根：三个标签页
 
 struct ContentView: View {
     @StateObject private var lab = Lab()
+    @State private var hardware: HardwareProfile?
+    @AppStorage("appearance") private var appearance: Appearance = .system
+
+    var body: some View {
+        TabView {
+            LogsScreen(lab: lab, appearance: $appearance)
+                .tabItem { Label("App", systemImage: "square.stack.3d.up") }
+
+            BatteryScreen(reading: lab.report.battery, appearance: $appearance)
+                .tabItem { Label("电池", systemImage: "battery.100") }
+
+            HardwareScreen(profile: hardware, appearance: $appearance)
+                .tabItem { Label("硬件", systemImage: "cpu") }
+        }
+        .tint(Skin.ink)
+        .preferredColorScheme(appearance.scheme)
+        .onAppear {
+            if hardware == nil { hardware = HardwareProfile.read() }
+        }
+    }
+}
+
+// MARK: - App 页
+
+struct LogsScreen: View {
+    @ObservedObject var lab: Lab
+    @Binding var appearance: Appearance
+
     @State private var filter: LogKind?
     @State private var selected: AppSummary?
     @State private var showProcess = false
-    @State private var showBattery = false
     @State private var showGlossary = false
-    @State private var showHardware = false
-    @State private var hardware: HardwareProfile?
-    @AppStorage("appearance") private var appearance: Appearance = .system
 
     private var events: [LogEvent] { lab.report.events }
     private var apps: [AppSummary] {
@@ -54,19 +78,14 @@ struct ContentView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
+        ZStack(alignment: .top) {
             Skin.paper.ignoresSafeArea()
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     header
+                    scanControl
                     if lab.hasRun { tapeSection } else { introTape }
-                    if let battery = lab.report.battery, battery.hasReading {
-                        BatterySection(reading: battery) { showBattery = true }
-                    }
-                    if let hardware {
-                        HardwareSection(profile: hardware) { showHardware = true }
-                    }
                     if let error = lab.report.error {
                         failure(error)
                     }
@@ -83,32 +102,14 @@ struct ContentView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, Metric.margin)
                 .padding(.top, 18)
-                .padding(.bottom, 132)
+                .padding(.bottom, 34)
             }
             .scrollIndicators(.hidden)
-
-            actionBar
         }
-        .preferredColorScheme(appearance.scheme)
         .sensoryFeedback(.impact(weight: .medium), trigger: lab.running)
         .sensoryFeedback(.success, trigger: lab.report.events.count)
-        .onAppear {
-            if hardware == nil { hardware = HardwareProfile.read() }
-        }
-        .sheet(isPresented: $showHardware) {
-            if let hardware {
-                HardwareDetailView(profile: hardware)
-                    .preferredColorScheme(appearance.scheme)
-            }
-        }
         .sheet(isPresented: $showGlossary) {
             GlossaryView().preferredColorScheme(appearance.scheme)
-        }
-        .sheet(isPresented: $showBattery) {
-            if let battery = lab.report.battery {
-                BatteryDetailView(reading: battery)
-                    .preferredColorScheme(appearance.scheme)
-            }
         }
         .sheet(item: $selected) { app in
             AppDetailView(app: app,
@@ -117,7 +118,7 @@ struct ContentView: View {
         }
     }
 
-    // MARK: 顶上
+    // MARK: 标题与动作
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -127,18 +128,10 @@ struct ContentView: View {
                     .foregroundStyle(Skin.ink)
                 Spacer(minLength: 8)
                 HStack(spacing: 8) {
-                    Button { showGlossary = true } label: {
-                        Image(systemName: "info")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Skin.inkSoft)
-                            .frame(width: 34, height: 34)
-                            .background(Circle().fill(Skin.wash))
-                            .contentShape(Circle())
+                    CircleIconButton(symbol: "info", label: "编号说明") {
+                        showGlossary = true
                     }
-                    .buttonStyle(TouchButtonStyle())
-                    .accessibilityLabel("编号说明")
-
-                    appearanceMenu
+                    AppearanceButton(appearance: $appearance)
                 }
             }
             Text(statusLine)
@@ -146,7 +139,47 @@ struct ContentView: View {
                 .foregroundStyle(Skin.inkSoft)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.bottom, 22)
+        .padding(.bottom, 16)
+    }
+
+    /// 动作放在顶上：读一次，然后往下就是结论。
+    private var scanControl: some View {
+        Button {
+            lab.scan()
+        } label: {
+            HStack(spacing: 8) {
+                if lab.running {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(Skin.paper)
+                } else {
+                    Image(systemName: "waveform.path.ecg")
+                        .font(.system(size: 14, weight: .semibold))
+                }
+                Text(lab.running ? shortStep : (lab.hasRun ? "重新读一遍" : "读取分析日志"))
+                    .font(Type.text(16, .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .foregroundStyle(Skin.paper)
+            .frame(maxWidth: .infinity)
+            .frame(height: 52)
+            .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(Skin.ink))
+        }
+        .buttonStyle(TouchButtonStyle())
+        .disabled(lab.running)
+        .padding(.bottom, 24)
+    }
+
+    private var shortStep: String {
+        let text = lab.step
+        if text.contains("grant") || text.contains("授权") { return "正在取得读取权限" }
+        if text.contains("解析") || text.contains("归类") { return "正在归类" }
+        if text.contains("电池") { return "正在读电池遥测" }
+        if text.contains("完成") { return "完成" }
+        return text.isEmpty ? "正在读取" : String(text.prefix(28))
     }
 
     private var statusLine: String {
@@ -166,25 +199,6 @@ struct ContentView: View {
         return parts.joined(separator: " · ")
     }
 
-    private var appearanceMenu: some View {
-        Menu {
-            Picker("外观", selection: $appearance) {
-                ForEach(Appearance.allCases) { option in
-                    Label(option.label, systemImage: option.symbol).tag(option)
-                }
-            }
-            .pickerStyle(.inline)
-        } label: {
-            Image(systemName: appearance.symbol)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Skin.inkSoft)
-                .frame(width: 34, height: 34)
-                .background(Circle().fill(Skin.wash))
-                .contentShape(Circle())
-        }
-        .accessibilityLabel("外观")
-    }
-
     // MARK: 时间带
 
     private var tapeSection: some View {
@@ -200,7 +214,7 @@ struct ContentView: View {
                 .foregroundStyle(Skin.inkFaint)
 
                 HStack(spacing: 14) {
-                    ForEach([LogKind.crash, .jetsam, .hang], id: \.self) { kind in
+                    ForEach(visibleKinds, id: \.self) { kind in
                         HStack(spacing: 5) {
                             ToneDot(kind: kind)
                             Text("\(kind.title) \(lab.report.count(for: kind))")
@@ -230,7 +244,7 @@ struct ContentView: View {
             Text("这台机器还没有被读过")
                 .font(Type.serif(19))
                 .foregroundStyle(Skin.ink)
-            Text("点下面的按钮，一次读完「设置 → 隐私与安全性 → 分析与改进」里的全部分析文件：按 app 归类崩溃、内存与卡死，同时从每天的 Analytics 日志里读出电池。")
+            Text("点上面的按钮，一次读完「设置 → 隐私与安全性 → 分析与改进」里的全部分析文件：按 app 归类崩溃、内存与卡死，同时从每天的 Analytics 日志里读出电池。")
                 .font(Type.text(13))
                 .foregroundStyle(Skin.inkSoft)
                 .fixedSize(horizontal: false, vertical: true)
@@ -354,7 +368,6 @@ struct ContentView: View {
                 Text("\(app.total)")
                     .font(Type.num(15, .semibold))
                     .foregroundStyle(Skin.ink)
-                    .contentTransition(.numericText())
                 Image(systemName: "chevron.right")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(Skin.inkFaint)
@@ -432,53 +445,6 @@ struct ContentView: View {
         .font(Type.mono(9.5))
         .foregroundStyle(Skin.inkFaint)
         .padding(.top, 6)
-    }
-
-    // MARK: 底部动作
-
-    private var actionBar: some View {
-        VStack(spacing: 0) {
-            Rectangle().fill(Skin.hairline).frame(height: 1)
-            Button {
-                lab.scan()
-            } label: {
-                HStack(spacing: 8) {
-                    if lab.running {
-                        ProgressView()
-                            .controlSize(.small)
-                            .tint(Skin.paper)
-                    } else {
-                        Image(systemName: "waveform.path.ecg")
-                            .font(.system(size: 14, weight: .semibold))
-                    }
-                    Text(lab.running ? shortStep : (lab.hasRun ? "重新读一遍" : "读取分析日志"))
-                        .font(Type.text(16, .semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .contentTransition(.opacity)
-                }
-                .foregroundStyle(Skin.paper)
-                .frame(maxWidth: .infinity)
-                .frame(height: 52)
-                .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(Skin.ink))
-            }
-            .buttonStyle(TouchButtonStyle())
-            .disabled(lab.running)
-            .padding(.horizontal, Metric.margin)
-            .padding(.top, 12)
-            .padding(.bottom, 6)
-            .frame(maxWidth: Metric.maxWidth + Metric.margin * 2)
-        }
-        .frame(maxWidth: .infinity)
-        .background(.bar)
-    }
-
-    private var shortStep: String {
-        let text = lab.step
-        if text.contains("grant") || text.contains("授权") { return "正在取得读取权限" }
-        if text.contains("解析") || text.contains("归类") { return "正在归类" }
-        if text.contains("完成") { return "完成" }
-        return text.isEmpty ? "正在读取" : String(text.prefix(28))
     }
 }
 

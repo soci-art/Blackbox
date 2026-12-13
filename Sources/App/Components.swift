@@ -162,3 +162,47 @@ struct TouchButtonStyle: ButtonStyle {
             .animation(.spring(response: 0.28, dampingFraction: 0.7), value: configuration.isPressed)
     }
 }
+
+// MARK: - 顶部的小圆钮
+
+struct CircleIconButton: View {
+    let symbol: String
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Skin.inkSoft)
+                .frame(width: 34, height: 34)
+                .background(Circle().fill(Skin.wash))
+                .contentShape(Circle())
+        }
+        .buttonStyle(TouchButtonStyle())
+        .accessibilityLabel(label)
+    }
+}
+
+struct AppearanceButton: View {
+    @Binding var appearance: Appearance
+
+    var body: some View {
+        Menu {
+            Picker("外观", selection: $appearance) {
+                ForEach(Appearance.allCases) { option in
+                    Label(option.label, systemImage: option.symbol).tag(option)
+                }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Image(systemName: appearance.symbol)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Skin.inkSoft)
+                .frame(width: 34, height: 34)
+                .background(Circle().fill(Skin.wash))
+                .contentShape(Circle())
+        }
+        .accessibilityLabel("外观")
+    }
+}

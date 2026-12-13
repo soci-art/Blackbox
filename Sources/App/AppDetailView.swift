@@ -147,7 +147,7 @@ struct AppDetailView: View {
         let meaning = LogCode.meaning(bugType: event.bugType,
                                       exceptionType: event.exceptionType,
                                       signalName: event.signalName,
-                                      termination: event.termination)
+                                      terminationNamespace: event.termination)
         return HStack(alignment: .top, spacing: 10) {
             ToneDot(kind: event.kind, size: 7)
                 .padding(.top, 6)
