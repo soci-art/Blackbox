@@ -1,11 +1,11 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// 导入一份「分析数据」文件，把里面的字段全摊开。
+/// 导入一份 sysdiagnose 包（或任意一份分析文件），把里面的字段全摊开。
 ///
-/// 有些硬件字段（面板、相机模组）不在 CrashReporter 那批文件的固定位置上，
-/// 而是散在某一天的 Analytics 文件里。与其猜键名，不如让它把整份文件摊开、
-/// 可搜、可选中复制——看到了就是看到了，没看到就是这份文件里没有。
+/// 屏幕面板、相机模组这些标识不在 CrashReporter 那批固定文件里，而在
+/// sysdiagnose 包的 ioreg / plist 里。所以这里整包遍历，能读多少读多少，
+/// 读不到就照实说，不按机型猜厂家。
 struct ImportView: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -15,6 +15,7 @@ struct ImportView: View {
     @State private var query = ""
     @State private var category: String?
     @State private var showHelp = true
+    @State private var helpMethod = 0
 
     private var fields: [AnalyticsImporter.Field] {
         guard let result else { return [] }
@@ -41,7 +42,13 @@ struct ImportView: View {
                     if showHelp { help }
                     picker
                     if let result { summary(result) }
-                    if let error { Text(error).font(Type.text(12.5)).foregroundStyle(Skin.crash) }
+                    if let error {
+                        Text(error)
+                            .font(Type.text(12.5))
+                            .foregroundStyle(Skin.crash)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.bottom, 12)
+                    }
                     if result != nil { filters }
                     list
                     Spacer(minLength: 40)
@@ -71,23 +78,22 @@ struct ImportView: View {
             }
         }
         .fileImporter(isPresented: $picking,
-                      allowedContentTypes: [.item, .data, .text],
+                      allowedContentTypes: [.folder, .item, .data, .text],
                       allowsMultipleSelection: false) { outcome in
             switch outcome {
             case .success(let urls):
                 guard let url = urls.first else { return }
                 error = nil
                 let parsed = AnalyticsImporter.parse(url: url)
+                result = parsed
                 if parsed.fields.isEmpty {
-                    result = parsed
-                    error = "这份文件里没有可读的 JSON 字段。它可能是纯文本日志，或者被截断了。"
+                    error = "这里没有可读的字段。sysdiagnose 若是 .tar.gz，先在「文件」里解压成文件夹再导入。"
                 } else {
-                    result = parsed
                     query = ""
                     category = nil
                 }
             case .failure(let failure):
-                error = "没选成文件：\(failure.localizedDescription)"
+                error = "没选成：\(failure.localizedDescription)"
             }
         }
     }
@@ -98,7 +104,7 @@ struct ImportView: View {
                 .font(Type.serif(27))
                 .foregroundStyle(Skin.ink)
                 .padding(.trailing, 44)
-            Text("把系统里那份文件摊开，按字段看。面板、相机这类字段有就搜得到，没有就说明这个系统版本没写进来。")
+            Text("屏幕面板、相机模组这些标识写在 sysdiagnose 包里。这里整包摊开，按字段看。")
                 .font(Type.text(13))
                 .foregroundStyle(Skin.inkSoft)
                 .fixedSize(horizontal: false, vertical: true)
@@ -106,30 +112,55 @@ struct ImportView: View {
         .padding(.bottom, 18)
     }
 
+    // MARK: - 教程
+
     private var help: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button {
-                withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) { showHelp = false }
-            } label: {
-                HStack(spacing: 6) {
-                    Text("怎么拿到这个文件")
-                        .font(Type.text(12, .semibold))
-                        .foregroundStyle(Skin.inkFaint)
-                    Spacer()
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Text("怎么拿到 sysdiagnose")
+                    .font(Type.text(12, .semibold))
+                    .foregroundStyle(Skin.inkFaint)
+                Spacer()
+                Button {
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.85)) { showHelp = false }
+                } label: {
                     Image(systemName: "chevron.up")
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(Skin.inkFaint)
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
 
-            VStack(alignment: .leading, spacing: 6) {
-                step("1", "设置 → 隐私与安全性 → 分析与改进 → 分析数据")
-                step("2", "在列表里找 `Analytics-2026-…`、`JetsamEvent-…` 或 `panic-…`")
-                step("3", "点进去，右上角「分享」→「存储到文件」")
-                step("4", "回到这里，点下面的「选一份文件」")
-                Text("文件也可以从电脑 AirDrop 到「文件」App 再导入。整个过程只读，不改动原件。")
+            HStack(spacing: 0) {
+                tab(0, "实体按键")
+                tab(1, "辅助触控")
+            }
+            .padding(3)
+            .background(Capsule().fill(Skin.wash))
+
+            VStack(alignment: .leading, spacing: 10) {
+                if helpMethod == 0 {
+                    step("1", "按住右侧的电源键不放。")
+                    step("2", "不要松手，同时按一下音量加和音量减，保持约 1 秒。")
+                    step("3", "全部松开，等它生成，通常 5–10 分钟，期间可以正常用手机。")
+                } else {
+                    step("1", "设置 → 辅助功能 → 触控 → 辅助触控，打开。")
+                    step("2", "自定顶层菜单里随便点一项，换成「分析」。")
+                    step("3", "点屏幕上那个圆点 → 分析 → 等 5–10 分钟生成。")
+                }
+
+                Divider().overlay(Skin.hairline)
+
+                Text("取文件")
+                    .font(Type.text(12, .semibold))
+                    .foregroundStyle(Skin.inkFaint)
+                step("1", "设置 → 隐私与安全性 → 分析与改进 → 分析数据。")
+                step("2", "搜索框里输入 sysdiagnose。")
+                step("3", "点进去 → 右上角分享 → 存储到「文件」。")
+                step("4", "回到这里，点下面的「选一个包」。")
+
+
+                Text("sysdiagnose 会在一段时间后被系统自动清理；另存到「文件」的副本要自己管。它只能说明文件里写的硬件配置是什么，不能证明配件有没有被换过。")
                     .font(Type.text(11.5))
                     .foregroundStyle(Skin.inkFaint)
                     .fixedSize(horizontal: false, vertical: true)
@@ -141,7 +172,21 @@ struct ImportView: View {
             .overlay(RoundedRectangle(cornerRadius: Metric.corner, style: .continuous)
                 .strokeBorder(Skin.hairline, lineWidth: 1))
         }
-        .padding(.bottom, 14)
+        .padding(.bottom, 16)
+    }
+
+    private func tab(_ index: Int, _ title: String) -> some View {
+        Button {
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { helpMethod = index }
+        } label: {
+            Text(title)
+                .font(Type.text(12.5, .medium))
+                .foregroundStyle(helpMethod == index ? Skin.paper : Skin.inkSoft)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 7)
+                .background(Capsule().fill(helpMethod == index ? Skin.ink : Color.clear))
+        }
+        .buttonStyle(.plain)
     }
 
     private func step(_ index: String, _ text: String) -> some View {
@@ -157,12 +202,14 @@ struct ImportView: View {
         }
     }
 
+    // MARK: - 选文件
+
     private var picker: some View {
         Button { picking = true } label: {
             HStack(spacing: 8) {
                 Image(systemName: "doc.badge.plus")
                     .font(.system(size: 14, weight: .semibold))
-                Text(result == nil ? "选一份文件" : "换一份文件")
+                Text(result == nil ? "选一个包或文件" : "换一个")
                     .font(Type.text(16, .semibold))
                 Spacer(minLength: 0)
             }
@@ -182,7 +229,7 @@ struct ImportView: View {
                 .font(Type.mono(11.5, .medium))
                 .foregroundStyle(Skin.ink)
                 .lineLimit(2)
-            Text("\(HardwareProfile.formatBytes(result.byteCount)) · \(result.fields.count) 个字段\(result.truncated ? "（已截断）" : "")")
+            Text(line(result))
                 .font(Type.mono(9.5))
                 .foregroundStyle(Skin.inkFaint)
             if let hint = panelHint(result) {
@@ -196,15 +243,23 @@ struct ImportView: View {
         .padding(.vertical, 10)
     }
 
+    private func line(_ result: AnalyticsImporter.Result) -> String {
+        var parts: [String] = []
+        if result.isBundle { parts.append("\(result.fileCount) 份文件") }
+        parts.append("\(result.parsedFiles) 份解析成功")
+        parts.append("\(result.fields.count) 个字段\(result.truncated ? "（已截断）" : "")")
+        if result.byteCount > 0 { parts.append(HardwareProfile.formatBytes(result.byteCount)) }
+        return parts.joined(separator: " · ")
+    }
+
     /// 面板相关的键有没有出现，直接给结论，免得在几千条里翻。
     private func panelHint(_ result: AnalyticsImporter.Result) -> String? {
         let hits = result.fields.filter {
             let key = $0.key.lowercased()
-            return key.contains("panel") || key.contains("displayvendor")
-                || key.contains("vendorname") || key.contains("manufacturer")
+            return key.contains("panel") || key.contains("vendor") || key.contains("manufacturer")
         }
-        if hits.isEmpty { return "这份文件里没有 panel / vendor 这类字段。" }
-        return "找到 \(hits.count) 条与面板/厂商相关的字段，见下面「显示」那组。"
+        if hits.isEmpty { return "这份包里没有 panel / vendor 这类字段。可以搜 display、camera 试试别的写法。" }
+        return "找到 \(hits.count) 条与面板/厂商相关的字段，见下面「显示」或「标识」那组。"
     }
 
     private var filters: some View {

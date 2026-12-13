@@ -54,7 +54,7 @@ struct HardwareScreen: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(Skin.inkFaint)
                 }
-                Text("面板、相机模组这类字段散在 Analytics 文件里。选一份进来，全部字段摊开可搜。")
+                Text("面板、相机模组写在 sysdiagnose 包里。导入整包，全部字段摊开可搜。")
                     .font(Type.text(12))
                     .foregroundStyle(Skin.inkSoft)
                     .fixedSize(horizontal: false, vertical: true)
@@ -88,7 +88,7 @@ struct HardwareScreen: View {
         VStack(alignment: .leading, spacing: 0) {
             group("机型", rows: profile.modelRows)
             group("屏幕", rows: profile.displayRows,
-                  footnote: "面板是哪家厂（BOE / 三星 / LG）不在用户态可读的范围里：它只存在于内核的 IORegistry 对象，没有对应文件，也没有公开 API。这里不按型号去猜。")
+                  footnote: "面板厂商要从 sysdiagnose 包里的 ioreg 读：下面「导入分析文件」把整包摊开后搜 panel / vendor 就能看到。这里不按型号去猜。")
             if !profile.cameras.isEmpty { cameraBlock(profile) }
             group("存储", rows: profile.storageRows)
         }
