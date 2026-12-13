@@ -1,0 +1,44 @@
+# LogLab — 手动构建。刻意不写 triggering，推代码不会自动出包。
+workflows:
+  loglab-ipa:
+    name: LogLab (manual)
+    instance_type: mac_mini_m2
+    max_build_duration: 40
+    environment:
+      xcode: latest
+      vars:
+        SCHEME: LogLab
+    scripts:
+      - name: XcodeGen
+        script: |
+          set -e
+          brew install xcodegen >/dev/null 2>&1 || true
+          xcodegen generate
+      - name: Xcode
+        script: xcodebuild -version
+      - name: Build unsigned app
+        script: |
+          set -e
+          xcodebuild \
+            -project LogLab.xcodeproj \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+      - name: Package IPA
+        script: |
+          set -e
+          APP="build/Build/Products/Release-iphoneos/$SCHEME.app"
+          test -d "$APP" || { echo "no app bundle at $APP"; exit 1; }
+          rm -rf Payload "$SCHEME-unsigned.ipa"
+          mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qry "$SCHEME-unsigned.ipa" Payload
+          ls -lh "$SCHEME-unsigned.ipa"
+    artifacts:
+      - LogLab-unsigned.ipa
+      - build/Build/Products/Release-iphoneos/*.dSYM
