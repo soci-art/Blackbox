@@ -8,7 +8,7 @@ final class Lab: ObservableObject {
     @Published private(set) var running = false
     @Published private(set) var step = ""
 
-    var hasRun: Bool { !report.log.isEmpty || report.error != nil }
+    var hasRun: Bool { !report.log.isEmpty || report.error != nil || report.battery != nil }
 
     func scan() {
         guard !running else { return }
@@ -34,6 +34,7 @@ struct ContentView: View {
     @State private var filter: LogKind?
     @State private var selected: AppSummary?
     @State private var showProcess = false
+    @State private var showBattery = false
     @AppStorage("appearance") private var appearance: Appearance = .system
 
     private var events: [LogEvent] { lab.report.events }
@@ -51,6 +52,9 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     header
                     if lab.hasRun { tapeSection } else { introTape }
+                    if let battery = lab.report.battery, battery.hasReading {
+                        BatterySection(reading: battery) { showBattery = true }
+                    }
                     if let error = lab.report.error {
                         failure(error)
                     }
@@ -76,6 +80,12 @@ struct ContentView: View {
         .preferredColorScheme(appearance.scheme)
         .sensoryFeedback(.impact(weight: .medium), trigger: lab.running)
         .sensoryFeedback(.success, trigger: lab.report.events.count)
+        .sheet(isPresented: $showBattery) {
+            if let battery = lab.report.battery {
+                BatteryDetailView(reading: battery)
+                    .preferredColorScheme(appearance.scheme)
+            }
+        }
         .sheet(item: $selected) { app in
             AppDetailView(app: app,
                           events: events.filter { $0.groupKey == app.id })
@@ -104,12 +114,19 @@ struct ContentView: View {
 
     private var statusLine: String {
         if lab.running { return "正在读取…" }
-        guard lab.hasRun else { return "只读 · 这台机器上的崩溃、内存与卡死" }
+        guard lab.hasRun else { return "只读 · 崩溃、内存、卡死与电池，一次读完" }
         if let error = lab.report.error { return error }
         let apps = lab.report.apps.count
         let files = lab.report.filesParsed
-        if events.isEmpty { return "读到 \(files) 个文件，其中没有事件记录" }
-        return "\(apps) 个 app · \(events.count) 条记录 · \(files) 个文件"
+        if events.isEmpty {
+            if let battery = lab.report.battery, battery.hasReading {
+                return "电池 \(battery.days) 天日志 · 没有可归类的崩溃记录"
+            }
+            return "读到 \(files) 个文件，其中没有事件记录"
+        }
+        var parts = ["\(apps) 个 app", "\(events.count) 条记录", "\(files) 个文件"]
+        if let battery = lab.report.battery, battery.hasReading { parts.append("电池 \(battery.days) 天") }
+        return parts.joined(separator: " · ")
     }
 
     private var appearanceMenu: some View {
@@ -176,7 +193,7 @@ struct ContentView: View {
             Text("这台机器还没有被读过")
                 .font(Type.serif(19))
                 .foregroundStyle(Skin.ink)
-            Text("点下面的按钮，一次读完「设置 → 隐私与安全性 → 分析与改进」里的全部分析文件，按 app 归类。")
+            Text("点下面的按钮，一次读完「设置 → 隐私与安全性 → 分析与改进」里的全部分析文件：按 app 归类崩溃、内存与卡死，同时从每天的 Analytics 日志里读出电池。")
                 .font(Type.text(13))
                 .foregroundStyle(Skin.inkSoft)
                 .fixedSize(horizontal: false, vertical: true)

@@ -67,27 +67,38 @@ enum LogScanner {
 
         let manager = FileManager.default
         var paths: [String] = []
+        var analytics: [String] = []
         for directory in [crashReporterDir,
                           (crashReporterDir as NSString).appendingPathComponent("Retired")] {
             guard let names = try? manager.contentsOfDirectory(atPath: directory) else {
                 emit("\(directory)：列不出目录")
                 continue
             }
+            // `Analytics-*` 是每天一份的汇总，装的是电池遥测，不是单个 app 的事故，
+            // 所以单独走电池那条线，不进事件列表。
+            let daily = names.filter {
+                $0.hasPrefix("Analytics-") && ($0.hasSuffix(".ips") || $0.hasSuffix(".synced"))
+            }
             let diagnostics = names.filter { name in
                 guard name.hasSuffix(".ips") || name.hasSuffix(".synced")
                         || name.hasSuffix(".log") else { return false }
-                // `Analytics-*` files are the daily aggregate; they carry battery
-                // telemetry, not per-app incidents, so they are counted but not
-                // parsed as events.
                 return !name.hasPrefix("Analytics-")
             }
-            emit("\(directory)：\(names.count) 项，诊断文件 \(diagnostics.count)")
+            emit("\(directory)：\(names.count) 项，诊断 \(diagnostics.count)，日更 \(daily.count)")
             for name in diagnostics { paths.append((directory as NSString).appendingPathComponent(name)) }
+            for name in daily { analytics.append((directory as NSString).appendingPathComponent(name)) }
+        }
+        report.analyticsFiles = analytics.count
+
+        if !analytics.isEmpty {
+            report.battery = BatteryReader.read(paths: analytics, log: emit)
         }
 
         report.filesSeen = paths.count
         guard !paths.isEmpty else {
-            report.error = "CrashReporter 里没有诊断文件。请确认「设置 → 隐私与安全性 → 分析与改进 → 共享 iPhone 分析」已开启。"
+            if report.battery == nil {
+                report.error = "CrashReporter 里没有诊断文件。请确认「设置 → 隐私与安全性 → 分析与改进 → 共享 iPhone 分析」已开启。"
+            }
             return report
         }
 

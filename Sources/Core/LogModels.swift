@@ -83,6 +83,9 @@ struct LogReport: Sendable {
     var newest: Date?
     var log: [String] = []
     var error: String?
+    /// `Analytics-*` 那一批日更日志，电池遥测从它们里读。
+    var analyticsFiles = 0
+    var battery: BatteryReading?
 
     var crashCount: Int { events.filter { $0.kind == .crash }.count }
     var jetsamCount: Int { events.filter { $0.kind == .jetsam }.count }
