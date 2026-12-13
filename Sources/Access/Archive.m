@@ -1,64 +1,146 @@
 #import "Archive.h"
 #include <zlib.h>
+#include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <strings.h>
 
-static NSData *BBGunzip(NSData *input) {
-    if (input.length < 18) { return nil; }
-    const unsigned char *bytes = input.bytes;
-    if (!(bytes[0] == 0x1f && bytes[1] == 0x8b)) { return nil; }
+#define BB_IN (32 * 1024)
+#define BB_OUT (64 * 1024)
 
-    z_stream stream;
-    memset(&stream, 0, sizeof(stream));
-    // 15 + 16 = 最大窗口 + gzip 头（不是 zlib 头）
-    if (inflateInit2(&stream, 15 + 16) != Z_OK) { return nil; }
+typedef struct {
+    FILE *file;
+    int gzip;
+    int finished;
+    unsigned char inbuf[BB_IN];
+    z_stream zs;
+    unsigned char outbuf[BB_OUT];
+    size_t outlen, outpos;
+} BBStream;
 
-    stream.next_in = (Bytef *)bytes;
-    stream.avail_in = (uInt)input.length;
+static int bb_open(BBStream *stream, const char *path) {
+    memset(stream, 0, sizeof(*stream));
+    stream->file = fopen(path, "rb");
+    if (!stream->file) { return 0; }
 
-    const NSUInteger chunk = 1 << 16;
-    unsigned char *buffer = malloc(chunk);
-    if (!buffer) { inflateEnd(&stream); return nil; }
+    unsigned char magic[2] = {0, 0};
+    size_t got = fread(magic, 1, 2, stream->file);
+    fseek(stream->file, 0, SEEK_SET);
+    stream->gzip = (got == 2 && magic[0] == 0x1f && magic[1] == 0x8b);
 
-    NSMutableData *output = [NSMutableData dataWithCapacity:input.length * 4];
-    int status = Z_OK;
-    while (status != Z_STREAM_END) {
-        stream.next_out = buffer;
-        stream.avail_out = (uInt)chunk;
-        status = inflate(&stream, Z_NO_FLUSH);
-        if (status != Z_OK && status != Z_STREAM_END) { break; }
-        NSUInteger produced = chunk - stream.avail_out;
-        if (produced > 0) { [output appendBytes:buffer length:produced]; }
-        if (status == Z_OK && produced == 0 && stream.avail_in == 0) { break; }
+    if (stream->gzip) {
+        if (inflateInit2(&stream->zs, 15 + 16) != Z_OK) {
+            fclose(stream->file);
+            stream->file = NULL;
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void bb_close(BBStream *stream) {
+    if (stream->gzip) { inflateEnd(&stream->zs); }
+    if (stream->file) { fclose(stream->file); }
+    stream->file = NULL;
+}
+
+/// 读最多 want 字节；返回实际读到的。0 表示到头。
+static size_t bb_read(BBStream *stream, unsigned char *dst, size_t want) {
+    if (!stream->gzip) {
+        return fread(dst, 1, want, stream->file);
     }
 
-    free(buffer);
-    inflateEnd(&stream);
-    return status == Z_STREAM_END ? output : nil;
+    size_t got = 0;
+    while (got < want) {
+        if (stream->outpos < stream->outlen) {
+            size_t n = stream->outlen - stream->outpos;
+            if (n > want - got) { n = want - got; }
+            memcpy(dst + got, stream->outbuf + stream->outpos, n);
+            stream->outpos += n;
+            got += n;
+            continue;
+        }
+        if (stream->finished) { break; }
+
+        if (stream->zs.avail_in == 0) {
+            size_t n = fread(stream->inbuf, 1, BB_IN, stream->file);
+            if (n == 0) { stream->finished = 1; break; }
+            stream->zs.next_in = stream->inbuf;
+            stream->zs.avail_in = (uInt)n;
+        }
+
+        stream->zs.next_out = stream->outbuf;
+        stream->zs.avail_out = BB_OUT;
+        int status = inflate(&stream->zs, Z_NO_FLUSH);
+        stream->outlen = BB_OUT - stream->zs.avail_out;
+        stream->outpos = 0;
+
+        if (status == Z_STREAM_END) {
+            stream->finished = 1;
+        } else if (status != Z_OK) {
+            stream->finished = 1;
+        }
+        if (stream->outlen == 0 && stream->finished) { break; }
+    }
+    return got;
 }
 
-static BOOL BBLooksLikeTar(NSData *data) {
-    if (data.length < 512) { return NO; }
-    const unsigned char *p = data.bytes;
-    return memcmp(p + 257, "ustar", 5) == 0;
+static int bb_skip(BBStream *stream, unsigned long long count) {
+    unsigned char scratch[8192];
+    while (count > 0) {
+        size_t chunk = count > sizeof(scratch) ? sizeof(scratch) : (size_t)count;
+        size_t got = bb_read(stream, scratch, chunk);
+        if (got == 0) { return 0; }
+        count -= got;
+    }
+    return 1;
 }
 
-static NSString *BBTrim(NSString *text) {
+static NSString *bb_trim(NSString *text) {
     if (!text) { return nil; }
-    return [text stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"\0\n\r "]];
+    return [text stringByTrimmingCharactersInSet:
+            [NSCharacterSet characterSetWithCharactersInString:@"\0\n\r "]];
 }
 
-static NSDictionary<NSString *, NSData *> *BBUntar(NSData *data) {
-    if (!BBLooksLikeTar(data)) { return nil; }
+/// 只收有信息量的文本类文件，二进制大件（图片、.trace、.spx）直接跳过。
+static int bb_wanted(const char *name) {
+    if (!name || !name[0]) { return 0; }
+    const char *dot = strrchr(name, '.');
+    if (dot) {
+        if (strcasecmp(dot, ".txt") == 0 || strcasecmp(dot, ".plist") == 0
+            || strcasecmp(dot, ".json") == 0 || strcasecmp(dot, ".ips") == 0
+            || strcasecmp(dot, ".synced") == 0 || strcasecmp(dot, ".log") == 0
+            || strcasecmp(dot, ".ioreg") == 0 || strcasecmp(dot, ".xml") == 0) {
+            return 1;
+        }
+    }
+    return strcasestr(name, "ioreg") != NULL;
+}
+
+NSDictionary<NSString *, NSData *> *BBExtractArchiveAtPath(NSString *path,
+                                                           NSUInteger maxEntryBytes,
+                                                           NSUInteger maxTotalBytes,
+                                                           NSUInteger maxFiles) {
+    if (path.length == 0) { return nil; }
+
+    BBStream stream;
+    if (!bb_open(&stream, path.UTF8String)) { return nil; }
+
     NSMutableDictionary<NSString *, NSData *> *files = [NSMutableDictionary dictionary];
-    const unsigned char *p = data.bytes;
-    const NSUInteger total = data.length;
-    NSUInteger offset = 0;
+    NSUInteger total = 0;
+    BOOL sawHeader = NO;
     NSString *longName = nil;
 
-    while (offset + 512 <= total) {
-        const unsigned char *header = p + offset;
-        if (header[0] == 0) { break; }   // 归档结束
+    while (files.count < maxFiles) {
+        unsigned char header[512];
+        size_t got = bb_read(&stream, header, 512);
+        if (got < 512) { break; }
+        if (header[0] == 0) { break; }                 // 归档结束
+        if (memcmp(header + 257, "ustar", 5) != 0) {   // 不是 tar，别再猜
+            if (!sawHeader) { bb_close(&stream); return nil; }
+            break;
+        }
+        sawHeader = YES;
 
         char nameBuffer[101] = {0};
         memcpy(nameBuffer, header, 100);
@@ -69,38 +151,41 @@ static NSDictionary<NSString *, NSData *> *BBUntar(NSData *data) {
         char type = (char)header[156];
         unsigned long long size = strtoull(sizeBuffer, NULL, 8);
 
-        NSString *name = BBTrim([NSString stringWithUTF8String:nameBuffer]) ?: @"";
-        NSString *prefix = BBTrim([NSString stringWithUTF8String:prefixBuffer]);
+        NSString *name = bb_trim([NSString stringWithUTF8String:nameBuffer]) ?: @"";
+        NSString *prefix = bb_trim([NSString stringWithUTF8String:prefixBuffer]);
         if (prefix.length > 0) { name = [prefix stringByAppendingPathComponent:name]; }
 
-        offset += 512;
-        if (offset > total) { break; }
-        if (size > total - offset) { break; }
-
-        // GNU 长文件名：内容就是下一项的完整名字
-        if (type == 'L') {
-            NSData *payload = [data subdataWithRange:NSMakeRange(offset, (NSUInteger)size)];
-            longName = BBTrim([[NSString alloc] initWithData:payload encoding:NSUTF8StringEncoding]);
-            offset += ((NSUInteger)size + 511) / 512 * 512;
+        if (type == 'L') {   // GNU 长文件名
+            NSMutableData *payload = [NSMutableData dataWithLength:(NSUInteger)MIN(size, (unsigned long long)4096)];
+            size_t read = bb_read(&stream, payload.mutableBytes, payload.length);
+            payload.length = read;
+            longName = bb_trim([[NSString alloc] initWithData:payload encoding:NSUTF8StringEncoding]);
+            unsigned long long pad = (512 - (size % 512)) % 512;
+            if (!bb_skip(&stream, pad)) { break; }
             continue;
         }
         if (longName.length > 0) { name = longName; longName = nil; }
 
-        if ((type == '0' || type == 0) && name.length > 0) {
-            NSData *content = [data subdataWithRange:NSMakeRange(offset, (NSUInteger)size)];
-            if (content.length > 0) { files[name] = content; }
+        BOOL plain = (type == '0' || type == 0);
+        BOOL keep = plain && size > 0
+            && size <= maxEntryBytes
+            && total + size <= maxTotalBytes
+            && name.length > 0
+            && bb_wanted(name.UTF8String);
+
+        if (keep) {
+            NSMutableData *content = [NSMutableData dataWithLength:(NSUInteger)size];
+            if (bb_read(&stream, content.mutableBytes, (size_t)size) != (size_t)size) { break; }
+            files[name] = content;
+            total += (NSUInteger)size;
+        } else {
+            if (!bb_skip(&stream, size)) { break; }
         }
-        offset += ((NSUInteger)size + 511) / 512 * 512;
+
+        unsigned long long pad = (512 - (size % 512)) % 512;
+        if (!bb_skip(&stream, pad)) { break; }
     }
-    return files.count > 0 ? files : nil;
-}
 
-NSDictionary<NSString *, NSData *> *BBExpandArchive(NSData *data) {
-    if (!data || data.length == 0) { return nil; }
-
-    if (BBLooksLikeTar(data)) { return BBUntar(data); }
-
-    NSData *inflated = BBGunzip(data);
-    if (inflated.length > 0) { return BBUntar(inflated); }
-    return nil;
+    bb_close(&stream);
+    return sawHeader ? files : nil;
 }

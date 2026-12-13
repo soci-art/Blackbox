@@ -30,8 +30,9 @@ enum AnalyticsImporter {
         var battery: BatteryReading?
     }
 
-    static let maximumBytes = 400 * 1024 * 1024
-    static let maximumFileBytes = 24 * 1024 * 1024
+    static let maximumBytes = 200 * 1024 * 1024
+    static let maximumFileBytes = 12 * 1024 * 1024
+    static let maximumEntryBytes = 8 * 1024 * 1024
     static let maximumFiles = 900
     static let maximumFields = 6000
 
@@ -55,10 +56,15 @@ enum AnalyticsImporter {
                 result.battery = BatteryReader.read(paths: analytics, log: { _ in })
             }
         } else {
-            let data = readAll(url)
             result.fileCount = 1
 
-            if let entries = BBExpandArchive(data), !entries.isEmpty {
+            // 归档走流式解包：内存里只留白名单里的小文件
+            let extracted = BBExtractArchiveAtPath(url.path,
+                                                   maximumEntryBytes,
+                                                   maximumBytes,
+                                                   400) as? [String: Data]
+
+            if let entries = extracted, !entries.isEmpty {
                 // 压缩包：解开后每一份都当成一个文件来读
                 result.wasArchive = true
                 result.isBundle = true
@@ -72,7 +78,8 @@ enum AnalyticsImporter {
                 }
                 result.battery = batteryFrom(entries)
                 result.log.append("压缩包解开 \(entries.count) 份")
-            } else if let fields = parseData(data, base: ""), !fields.isEmpty {
+            } else if let data = readAll(url),
+                      let fields = parseData(data, base: ""), !fields.isEmpty {
                 result.fields = fields
                 result.parsedFiles = 1
                 result.byteCount = data.count
@@ -96,11 +103,12 @@ enum AnalyticsImporter {
         return result
     }
 
-    private static func readAll(_ url: URL) -> Data {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return Data() }
+    private static func readAll(_ url: URL) -> Data? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
         let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
-        return handle.readData(ofLength: min(size == 0 ? maximumBytes : size, maximumBytes))
+        let data = handle.readData(ofLength: min(size == 0 ? maximumFileBytes : size, maximumFileBytes))
+        return data.isEmpty ? nil : data
     }
 
     /// 包里那些 `Analytics-*`：电池那套解析可以直接跑在上面。
@@ -159,7 +167,7 @@ enum AnalyticsImporter {
             budget -= size
             result.fileCount += 1
             let relative = url.path.replacingOccurrences(of: root.path, with: "")
-            let data = readAll(url)
+            guard let data = readAll(url) else { continue }
             if let fields = parseData(data, base: relative), !fields.isEmpty {
                 result.fields.append(contentsOf: fields)
                 result.parsedFiles += 1

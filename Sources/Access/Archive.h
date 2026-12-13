@@ -2,14 +2,21 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-/// 解 sysdiagnose 的压缩形态：`gzip` 解压 + `tar` 拆包。
+/// 流式解 sysdiagnose 的 `.tar.gz`。
 ///
-/// 系统「分析数据」里那份 sysdiagnose 落盘是 `.tar.gz`，app 自己不解就没有后面
-/// 的字段可读。这里只做两件最小的事：
-/// - gzip 用 zlib 的 `inflateInit2(15 + 16)`（gzip 头，不是 zlib 头）；
-/// - tar 按 512 字节块走 ustar，处理普通文件、目录、GNU 长文件名。
+/// 为什么不是「解压到内存再拆」：sysdiagnose 压缩后几十到几百 MB，解压后能到
+/// 上 GB。一次性 inflate 会把进程撑爆（jetsam），还会把整台机器拖进内存压力。
 ///
-/// 返回 `路径 -> 文件内容`；不是归档就返回 nil。
-NSDictionary<NSString *, NSData *> *_Nullable BBExpandArchive(NSData *data);
+/// 所以这里边 inflate 边读 tar 头，只把关心的、体积可控的条目取出来：
+/// - 单个条目不超过 `maxEntryBytes`
+/// - 全部不超过 `maxTotalBytes`
+/// - 最多 `maxFiles` 份
+/// 其余一律 skip（照样要走完解压流，但不落内存）。
+///
+/// 返回 `包内路径 -> 内容`；不是归档、或打不开都返回 nil。
+NSDictionary<NSString *, NSData *> *_Nullable BBExtractArchiveAtPath(NSString *path,
+                                                                     NSUInteger maxEntryBytes,
+                                                                     NSUInteger maxTotalBytes,
+                                                                     NSUInteger maxFiles);
 
 NS_ASSUME_NONNULL_END

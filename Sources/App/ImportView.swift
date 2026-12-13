@@ -19,6 +19,9 @@ struct ImportView: View {
     @State private var showHelp = true
     @State private var helpMethod = 0
     @State private var pickedLog: [String] = []
+    @State private var busy = false
+    @State private var local: [SysdiagnoseItem] = []
+    @State private var scanning = false
 
     private var fields: [AnalyticsImporter.Field] {
         guard let result else { return [] }
@@ -43,7 +46,17 @@ struct ImportView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     header
                     if showHelp { help }
+                    localSection
                     picker
+                    if busy {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("正在解析…")
+                                .font(Type.text(12.5))
+                                .foregroundStyle(Skin.inkSoft)
+                        }
+                        .padding(.bottom, 12)
+                    }
                     if let result { summary(result) }
                     if let battery = result?.battery, battery.hasReading {
                         batteryCard(battery)
@@ -84,6 +97,7 @@ struct ImportView: View {
             }
         }
         .onAppear {
+            if local.isEmpty { loadLocal() }
             if let initialURL, result == nil { ingest(initialURL) }
         }
     }
@@ -102,20 +116,29 @@ struct ImportView: View {
     }
 
     private func ingest(_ url: URL) {
+        guard !busy else { return }
+        busy = true
         error = nil
-        pickedLog = []
-        pickedLog.append("收到：\(url.lastPathComponent)")
-        let parsed = AnalyticsImporter.parse(url: url)
-        pickedLog.append("文件 \(parsed.fileCount) 份 · 解析成功 \(parsed.parsedFiles) 份 · 字段 \(parsed.fields.count)")
-        pickedLog.append(contentsOf: parsed.log)
-        result = parsed
-        if parsed.fields.isEmpty {
-            error = "这里没有可读的字段。若它既不是 .tar.gz / .tar，也不是 sysdiagnose 的内容，就换个文件试试。"
-        } else {
-            query = ""
-            category = nil
+        result = nil
+        pickedLog = ["收到：\(url.lastPathComponent)", "正在解析（大包要几十秒，期间别退出）…"]
+
+        // sysdiagnose 动辄几百 MB：解析绝不能放在主线程，否则界面直接卡死。
+        DispatchQueue.global(qos: .userInitiated).async {
+            let parsed = AnalyticsImporter.parse(url: url)
+            DispatchQueue.main.async {
+                pickedLog.append("文件 \(parsed.fileCount) 份 · 解析成功 \(parsed.parsedFiles) 份 · 字段 \(parsed.fields.count)")
+                pickedLog.append(contentsOf: parsed.log)
+                result = parsed
+                if parsed.fields.isEmpty {
+                    error = "这里没有可读的字段。若它既不是 .tar.gz / .tar，也不是 sysdiagnose 的内容，就换个文件试试。"
+                } else {
+                    query = ""
+                    category = nil
+                }
+                if let battery = parsed.battery { onBattery?(battery) }
+                busy = false
+            }
         }
-        if let battery = parsed.battery { onBattery?(battery) }
     }
 
     private var header: some View {
@@ -223,6 +246,76 @@ struct ImportView: View {
     }
 
     // MARK: - 选文件
+
+    /// LiveContainer 里系统选择器与分享扩展都用不了，所以先给「本机已经有的」。
+    private var localSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("本机上的 sysdiagnose")
+                    .font(Type.text(12, .semibold))
+                    .foregroundStyle(Skin.inkFaint)
+                Spacer()
+                if scanning {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Button { loadLocal() } label: {
+                        Text("重新扫描")
+                            .font(Type.text(11.5, .medium))
+                            .foregroundStyle(Skin.inkSoft)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if local.isEmpty {
+                Text(scanning ? "正在找…" : "没找到。先在设置里触发一次分析，等 5–10 分钟再来。")
+                    .font(Type.text(12))
+                    .foregroundStyle(Skin.inkFaint)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                ForEach(local) { item in
+                    Button { ingest(URL(fileURLWithPath: item.id)) } label: {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.name)
+                                    .font(Type.mono(10.5))
+                                    .foregroundStyle(Skin.ink)
+                                    .lineLimit(2)
+                                Text("\(item.isDirectory ? "文件夹" : HardwareProfile.formatBytes(item.size)) · \(item.date.map { Clock.stamp.string(from: $0) } ?? "—")")
+                                    .font(Type.mono(9))
+                                    .foregroundStyle(Skin.inkFaint)
+                            }
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(Skin.inkFaint)
+                        }
+                        .padding(.vertical, 8)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Metric.corner, style: .continuous).fill(Skin.surface))
+        .overlay(RoundedRectangle(cornerRadius: Metric.corner, style: .continuous)
+            .strokeBorder(Skin.hairline, lineWidth: 1))
+        .padding(.bottom, 16)
+    }
+
+    private func loadLocal() {
+        guard !scanning else { return }
+        scanning = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let found = SysdiagnoseFinder.find()
+            DispatchQueue.main.async {
+                local = found
+                scanning = false
+            }
+        }
+    }
 
     private var picker: some View {
         VStack(spacing: 10) {
