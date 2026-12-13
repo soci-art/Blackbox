@@ -43,9 +43,38 @@ enum ImportStore {
         }
     }
 
-    static func panelValue() -> String? {
-        guard let first = panelHits().first else { return nil }
-        let value = first.value.trimmingCharacters(in: .whitespacesAndNewlines)
-        return value.isEmpty ? nil : value
+    /// 按 key 片段找一条，值会去掉 ioreg 的尖括号与引号。
+    static func artifact(_ fragment: String) -> String? {
+        let memory = load()
+        guard let field = memory?.fields.first(where: {
+            $0.key.lowercased().contains(fragment.lowercased())
+        }) else { return nil }
+        return clean(field.value)
     }
+
+    static func clean(_ raw: String) -> String {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while let first = text.first, first == "<" || first == "\"" {
+            text.removeFirst()
+        }
+        while let last = text.last, last == ">" || last == "\"" {
+            text.removeLast()
+        }
+        return text.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// 面板：有厂商就「厂商（前缀）」，没有就只给序列号。
+    static func panelValue() -> String? {
+        guard let serial = artifact("raw-panel-serial-number"), !serial.isEmpty else { return nil }
+        if let vendor = PanelID.vendor(serial) {
+            return "\(vendor) · \(PanelID.prefix(serial))"
+        }
+        return "序列号 \(String(serial.prefix(12)))（厂商未收录）"
+    }
+
+    static func panelSerial() -> String? { artifact("raw-panel-serial-number") }
+    static func coverglass() -> String? { artifact("coverglass-serial-number") }
+    static func lightSensor() -> String? { artifact("ambient-light-sensor-serial-num") }
+    static func memoryDate() -> Date? { load()?.date }
+    static func memorySource() -> String? { load()?.source }
 }

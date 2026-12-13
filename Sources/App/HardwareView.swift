@@ -89,8 +89,8 @@ struct HardwareScreen: View {
             group("机型", rows: profile.modelRows)
             group("屏幕", rows: displayRows(profile),
                   footnote: ImportStore.panelValue() == nil
-                    ? "面板厂商要从 sysdiagnose 包里的 ioreg 读：下面「导入分析文件」把整包摊开后搜 panel / vendor。这里不按型号去猜。"
-                    : "面板厂商来自上次导入的 sysdiagnose，不是按机型推测的。")
+                    ? "面板厂商要从 sysdiagnose 包里的 ioreg（raw-panel-serial-number）读：下面「导入分析文件」选那个 .tar.gz。这里不按型号去猜。"
+                    : "面板来自上次导入的 sysdiagnose：由 raw-panel-serial-number 的前缀对照得出，社区经验表，不是 Apple 官方字段。")
             if !profile.cameras.isEmpty { cameraBlock(profile) }
             group("存储", rows: profile.storageRows)
         }
@@ -98,10 +98,20 @@ struct HardwareScreen: View {
 
     /// 面板厂商：sysdiagnose 导进来过就直接写值，没导过才写「读不到」。
     private func displayRows(_ profile: HardwareProfile) -> [HardwareProfile.Row] {
-        guard let panel = ImportStore.panelValue() else { return profile.displayRows }
-        return profile.displayRows.map { row in
-            row.id == "面板厂商" ? HardwareProfile.Row(id: row.id, value: panel) : row
+        var rows = profile.displayRows
+        if let panel = ImportStore.panelValue() {
+            rows = rows.map { $0.id == "面板厂商" ? HardwareProfile.Row(id: $0.id, value: panel) : $0 }
+            if let serial = ImportStore.panelSerial() {
+                rows.append(HardwareProfile.Row(id: "面板序列号", value: String(serial.prefix(18))))
+            }
+            if let glass = ImportStore.coverglass() {
+                rows.append(HardwareProfile.Row(id: "盖板序列号", value: String(glass.prefix(18))))
+            }
+            if let light = ImportStore.lightSensor() {
+                rows.append(HardwareProfile.Row(id: "光感序列号", value: light))
+            }
         }
+        return rows
     }
 
     private func group(_ title: String, rows: [HardwareProfile.Row],
