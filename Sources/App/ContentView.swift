@@ -29,6 +29,21 @@ final class Lab: ObservableObject {
 
 // MARK: - 根：三个标签页
 
+enum Inbox {
+    /// 分享进来的文件会落在 Documents/Inbox。取最新的一份。
+    static func newest() -> URL? {
+        let dir = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Documents/Inbox")
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return nil }
+        let accepted = names.filter {
+            let lower = $0.lowercased()
+            return lower.hasSuffix(".tar.gz") || lower.hasSuffix(".tar") || lower.hasSuffix(".tgz")
+                || lower.hasSuffix(".ips") || lower.hasSuffix(".synced") || lower.hasSuffix(".plist")
+        }
+        guard let newest = accepted.max() else { return nil }
+        return dir.appendingPathComponent(newest)
+    }
+}
+
 private struct IncomingFile: Identifiable {
     let id = UUID()
     let url: URL
@@ -61,6 +76,11 @@ struct ContentView: View {
         .preferredColorScheme(appearance.scheme)
         .onAppear {
             if hardware == nil { hardware = HardwareProfile.read() }
+            // 有些宿主（LiveContainer、部分分享菜单）不会回调 onOpenURL，
+            // 但文件会落在 Documents/Inbox 里。这里兜一次底。
+            if incoming == nil, let url = Inbox.newest() {
+                incoming = IncomingFile(url: url)
+            }
         }
         .onOpenURL { url in
             incoming = IncomingFile(url: url)
