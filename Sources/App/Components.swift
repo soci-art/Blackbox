@@ -6,6 +6,7 @@ enum Clock {
     static let mono = formatter("MM-dd")
     static let stamp = formatter("MM-dd HH:mm")
     static let dayLong = formatter("yyyy 年 M 月 d 日")
+    static let weekday = formatter("EEEE")
 
     private static func formatter(_ format: String) -> DateFormatter {
         let f = DateFormatter()

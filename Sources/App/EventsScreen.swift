@@ -2,19 +2,35 @@ import SwiftUI
 
 // MARK: - 事件页
 //
-// 文件是证据，事件是读出来的结论。这一页把每份文件里的事件摊平成一条时间线，
-// 不先选 app，也不先选文件。
+// 一层是汇总：总共多少、都是哪几类、集中在哪几天。
+// 点某一天进二级页，才是那一天的逐条事件；再点一条，看到它来自哪份原始文件。
 
 struct EventsScreen: View {
     @ObservedObject var lab: Lab
     @Binding var appearance: Appearance
 
     @State private var kind: LogKind?
-    @State private var picked: LogFile?
+    @State private var openedDay: EventDay?
 
     private var events: [LogEvent] {
         guard let kind else { return lab.report.events }
         return lab.report.events.filter { $0.kind == kind }
+    }
+
+    private var days: [EventDay] {
+        let calendar = Calendar.current
+        var order: [Int] = []
+        var byKey: [Int: EventDay] = [:]
+        for event in events {
+            let date = event.date ?? Date.distantPast
+            let key = Int(calendar.startOfDay(for: date).timeIntervalSince1970)
+            if byKey[key] == nil {
+                byKey[key] = EventDay(id: key, date: date, events: [])
+                order.append(key)
+            }
+            byKey[key]?.events.append(event)
+        }
+        return order.compactMap { byKey[$0] }
     }
 
     private var kinds: [LogKind] {
@@ -22,26 +38,10 @@ struct EventsScreen: View {
             || lab.report.count(for: $0) > 0 }
     }
 
-    private struct Day: Identifiable {
-        let id: Int
-        let date: Date
-        var events: [LogEvent]
-    }
-
-    private var days: [Day] {
-        let calendar = Calendar.current
-        var order: [Int] = []
-        var byKey: [Int: Day] = [:]
-        for event in events {
-            let date = event.date ?? Date.distantPast
-            let key = Int(calendar.startOfDay(for: date).timeIntervalSince1970)
-            if byKey[key] == nil {
-                byKey[key] = Day(id: key, date: date, events: [])
-                order.append(key)
-            }
-            byKey[key]?.events.append(event)
-        }
-        return order.compactMap { byKey[$0] }
+    private var totalCounts: [LogKind: Int] {
+        var counts: [LogKind: Int] = [:]
+        for event in events { counts[event.kind, default: 0] += 1 }
+        return counts
     }
 
     var body: some View {
@@ -54,12 +54,9 @@ struct EventsScreen: View {
                     if lab.report.events.isEmpty {
                         empty
                     } else {
+                        summary
                         chips
-                        LazyVStack(alignment: .leading, spacing: 0) {
-                            ForEach(days) { day in
-                                section(day)
-                            }
-                        }
+                        dayList
                     }
                     Spacer(minLength: 34)
                 }
@@ -71,11 +68,13 @@ struct EventsScreen: View {
             }
             .scrollIndicators(.hidden)
         }
-        .sheet(item: $picked) { file in
-            FileDetailView(file: file)
+        .sheet(item: $openedDay) { day in
+            EventDayView(day: day, lab: lab)
                 .preferredColorScheme(appearance.scheme)
         }
     }
+
+    // MARK: 标题
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -91,18 +90,55 @@ struct EventsScreen: View {
                 .foregroundStyle(Skin.inkSoft)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.bottom, 16)
+        .padding(.bottom, 18)
     }
 
     private var subtitle: String {
         guard !lab.report.events.isEmpty else {
             return "从文件里读出来的每一条：崩溃、内存不足、卡死"
         }
-        var parts = ["\(lab.report.events.count) 条事件"]
+        var parts: [String] = []
         if let span = Clock.span(lab.report.oldest, lab.report.newest) { parts.append(span) }
-        let failed = lab.report.filesFailed
-        if failed > 0 { parts.append("\(failed) 份文件没解析出事件") }
+        parts.append("\(lab.report.apps.count) 个 app")
+        if lab.report.filesFailed > 0 { parts.append("\(lab.report.filesFailed) 份文件没解析出事件") }
         return parts.joined(separator: " · ")
+    }
+
+    // MARK: 汇总
+
+    private var summary: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("\(events.count)")
+                    .font(Type.serif(34, .semibold))
+                    .foregroundStyle(Skin.ink)
+                    .contentTransition(.numericText())
+                Text(kind == nil ? "条事件" : "条\(kind?.title ?? "")")
+                    .font(Type.text(13))
+                    .foregroundStyle(Skin.inkSoft)
+                Spacer(minLength: 4)
+                Text("\(days.count) 天")
+                    .font(Type.mono(10))
+                    .foregroundStyle(Skin.inkFaint)
+            }
+
+            KindStrip(counts: totalCounts)
+                .frame(height: 4)
+
+            HStack(spacing: 14) {
+                ForEach(kinds, id: \.self) { item in
+                    let count = totalCounts[item] ?? 0
+                    HStack(spacing: 5) {
+                        ToneDot(kind: item, size: 5)
+                        Text("\(item.title) \(count)")
+                            .font(Type.num(12))
+                            .foregroundStyle(count > 0 ? Skin.inkSoft : Skin.inkFaint.opacity(0.7))
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.bottom, 18)
     }
 
     private var empty: some View {
@@ -110,7 +146,7 @@ struct EventsScreen: View {
             Text("还没有事件")
                 .font(Type.serif(19))
                 .foregroundStyle(Skin.ink)
-            Text("去「App」页点一次「读取分析日志」。读出来的每一条事故会按天排在这里，点开能看到它来自哪一份文件。")
+            Text("去「App」页点一次「读取分析日志」。读出来的每一条事故会按天汇总在这里，点进去看当天的明细。")
                 .font(Type.text(13))
                 .foregroundStyle(Skin.inkSoft)
                 .fixedSize(horizontal: false, vertical: true)
@@ -131,7 +167,7 @@ struct EventsScreen: View {
         }
         .scrollIndicators(.hidden)
         .padding(.horizontal, -Metric.margin)
-        .padding(.bottom, 14)
+        .padding(.bottom, 16)
     }
 
     private func chip(_ value: LogKind?, _ text: String, _ total: Int) -> some View {
@@ -154,33 +190,145 @@ struct EventsScreen: View {
         .buttonStyle(TouchButtonStyle())
     }
 
-    private func section(_ day: Day) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(Clock.mono.string(from: day.date))
-                    .font(Type.mono(11, .medium))
-                    .foregroundStyle(Skin.inkSoft)
-                Text(Clock.dayLong.string(from: day.date))
-                    .font(Type.mono(9.5))
-                    .foregroundStyle(Skin.inkFaint)
-                Spacer()
-                Text("\(day.events.count)")
-                    .font(Type.num(10))
-                    .foregroundStyle(Skin.inkFaint)
-            }
-            .padding(.top, 14)
-            .padding(.bottom, 4)
+    // MARK: 日期列表
 
-            Rectangle().fill(Skin.hairline).frame(height: 1)
-
-            ForEach(day.events) { event in
-                Button { picked = file(for: event) } label: { row(event) }
+    private var dayList: some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(days) { day in
+                Button { openedDay = day } label: { dayRow(day) }
                     .buttonStyle(TouchButtonStyle())
             }
         }
     }
 
-    /// 事件没有保存完整路径，用文件名回到文件清单里找那条记录。
+    private func dayRow(_ day: EventDay) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(Clock.mono.string(from: day.date))
+                    .font(Type.mono(13, .medium))
+                    .foregroundStyle(Skin.ink)
+                Text(Clock.weekday.string(from: day.date))
+                    .font(Type.text(12))
+                    .foregroundStyle(Skin.inkFaint)
+                Spacer(minLength: 4)
+                Text("\(day.events.count)")
+                    .font(Type.num(15, .semibold))
+                    .foregroundStyle(Skin.ink)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Skin.inkFaint)
+            }
+            KindStrip(counts: day.counts)
+                .padding(.top, 2)
+        }
+        .padding(.vertical, 13)
+        .contentShape(Rectangle())
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Skin.hairline.opacity(0.6)).frame(height: 1)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(Clock.mono.string(from: day.date))，\(day.events.count) 条事件")
+    }
+}
+
+// MARK: - 一天的汇总
+
+struct EventDay: Identifiable {
+    let id: Int
+    let date: Date
+    var events: [LogEvent]
+
+    var counts: [LogKind: Int] {
+        var result: [LogKind: Int] = [:]
+        for event in events { result[event.kind, default: 0] += 1 }
+        return result
+    }
+}
+
+// MARK: - 二级页：当天的事件
+
+struct EventDayView: View {
+    let day: EventDay
+    @ObservedObject var lab: Lab
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ZStack(alignment: .top) {
+                Skin.paper.ignoresSafeArea()
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        header
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(day.events) { event in
+                                NavigationLink {
+                                    FileDetailView(file: file(for: event), pushed: true)
+                                } label: {
+                                    row(event)
+                                }
+                                .buttonStyle(TouchButtonStyle())
+                            }
+                        }
+                        Spacer(minLength: 34)
+                    }
+                    .frame(maxWidth: Metric.maxWidth, alignment: .leading)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, Metric.margin)
+                    .padding(.top, 24)
+                    .padding(.bottom, 34)
+                }
+                .scrollIndicators(.hidden)
+
+                HStack {
+                    Spacer()
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(Skin.inkSoft)
+                            .frame(width: 30, height: 30)
+                            .background(Circle().fill(Skin.wash))
+                    }
+                    .buttonStyle(TouchButtonStyle())
+                    .padding(.trailing, Metric.margin)
+                    .padding(.top, 14)
+                    .accessibilityLabel("关闭")
+                }
+            }
+            .toolbar(.hidden, for: .navigationBar)
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(Clock.mono.string(from: day.date))
+                .font(Type.serif(26))
+                .foregroundStyle(Skin.ink)
+            Text("\(Clock.weekday.string(from: day.date)) · \(day.events.count) 条事件")
+                .font(Type.text(12))
+                .foregroundStyle(Skin.inkFaint)
+            KindStrip(counts: day.counts)
+                .frame(height: 4)
+                .padding(.top, 4)
+            HStack(spacing: 14) {
+                ForEach([LogKind.crash, .jetsam, .hang], id: \.self) { item in
+                    let count = day.counts[item] ?? 0
+                    if count > 0 {
+                        HStack(spacing: 5) {
+                            ToneDot(kind: item, size: 5)
+                            Text("\(item.title) \(count)")
+                                .font(Type.num(12))
+                                .foregroundStyle(Skin.inkSoft)
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.bottom, 16)
+    }
+
     private func file(for event: LogEvent) -> LogFile {
         lab.report.files.first { $0.name == event.fileName }
             ?? LogFile(id: event.fileName, name: event.fileName, folder: "", kind: event.kind,
@@ -203,9 +351,6 @@ struct EventsScreen: View {
                         .font(Type.text(14.5, .semibold))
                         .foregroundStyle(Skin.ink)
                         .lineLimit(1)
-                    Text(event.kind.title)
-                        .font(Type.text(11.5, .medium))
-                        .foregroundStyle(Skin.inkSoft)
                     Text(event.bugType)
                         .font(Type.mono(9))
                         .foregroundStyle(Skin.inkFaint)
