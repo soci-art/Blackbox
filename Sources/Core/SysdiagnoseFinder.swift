@@ -47,6 +47,29 @@ enum SysdiagnoseFinder {
             .sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
     }
 
+    /// 电池那条线：磁盘上最近的几份 `Analytics-*`（当天那份是最新的）。
+    static func recentAnalytics(limit: Int = 6) -> [SysdiagnoseItem] {
+        ensureAccess()
+        let manager = FileManager.default
+        var items: [SysdiagnoseItem] = []
+        for root in roots {
+            guard let names = try? manager.contentsOfDirectory(atPath: root) else { continue }
+            for name in names where name.hasPrefix("Analytics-") {
+                let path = (root as NSString).appendingPathComponent(name)
+                let attributes = try? manager.attributesOfItem(atPath: path)
+                items.append(SysdiagnoseItem(id: path,
+                                             name: name,
+                                             size: (attributes?[.size] as? NSNumber)?.intValue ?? 0,
+                                             date: attributes?[.modificationDate] as? Date,
+                                             isDirectory: false))
+            }
+        }
+        return items
+            .sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
+            .prefix(limit)
+            .map { $0 }
+    }
+
     private static func ensureAccess() {
         let manager = FileManager.default
         if manager.isReadableFile(atPath: "/private/var/mobile/Library/Logs/CrashReporter") { return }

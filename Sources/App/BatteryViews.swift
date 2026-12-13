@@ -35,7 +35,7 @@ struct BatteryScreen: View {
             .scrollIndicators(.hidden)
         }
         .sheet(isPresented: $showImport) {
-            ImportView(onBattery: { reading in imported = reading })
+            ImportView(purpose: .battery, onBattery: { reading in imported = reading })
                 .preferredColorScheme(appearance.scheme)
         }
     }

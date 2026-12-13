@@ -34,7 +34,7 @@ struct HardwareScreen: View {
             .scrollIndicators(.hidden)
         }
         .sheet(isPresented: $showImport) {
-            ImportView().preferredColorScheme(appearance.scheme)
+            ImportView(purpose: .hardware).preferredColorScheme(appearance.scheme)
         }
     }
 

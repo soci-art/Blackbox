@@ -7,6 +7,12 @@ import UniformTypeIdentifiers
 /// sysdiagnose 包的 ioreg / plist 里。所以这里整包遍历，能读多少读多少，
 /// 读不到就照实说，不按机型猜厂家。
 struct ImportView: View {
+    enum Purpose {
+        case battery      // 只认 Analytics-*.ips
+        case hardware     // sysdiagnose 包
+    }
+
+    var purpose: Purpose = .hardware
     var initialURL: URL? = nil
     var onBattery: ((BatteryReading) -> Void)? = nil
 
@@ -143,11 +149,13 @@ struct ImportView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("导入分析文件")
+            Text(purpose == .battery ? "导入 Analytics 文件" : "导入 sysdiagnose")
                 .font(Type.serif(27))
                 .foregroundStyle(Skin.ink)
                 .padding(.trailing, 44)
-            Text("电池数据在每天的 Analytics-*.ips 里；屏幕、相机这些标识在 sysdiagnose 包里。两种都能导。")
+            Text(purpose == .battery
+                 ? "电池的保持率、循环、内阻都写在每天那份 Analytics-*.ips 里。选一份就行。"
+                 : "屏幕面板、相机模组这类标识写在 sysdiagnose 包里。选那个 .tar.gz，整包摊开。")
                 .font(Type.text(13))
                 .foregroundStyle(Skin.inkSoft)
                 .fixedSize(horizontal: false, vertical: true)
@@ -160,7 +168,7 @@ struct ImportView: View {
     private var help: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 6) {
-                Text("怎么拿到 sysdiagnose")
+                Text(purpose == .battery ? "怎么拿到 Analytics 文件" : "怎么拿到 sysdiagnose")
                     .font(Type.text(12, .semibold))
                     .foregroundStyle(Skin.inkFaint)
                 Spacer()
@@ -174,48 +182,65 @@ struct ImportView: View {
                 .buttonStyle(.plain)
             }
 
-            HStack(spacing: 0) {
-                tab(0, "实体按键")
-                tab(1, "辅助触控")
-            }
-            .padding(3)
-            .background(Capsule().fill(Skin.wash))
-
-            VStack(alignment: .leading, spacing: 10) {
-                if helpMethod == 0 {
-                    step("1", "按住右侧的电源键不放。")
-                    step("2", "不要松手，同时按一下音量加和音量减，保持约 1 秒。")
-                    step("3", "全部松开，等它生成，通常 5–10 分钟，期间可以正常用手机。")
-                } else {
-                    step("1", "设置 → 辅助功能 → 触控 → 辅助触控，打开。")
-                    step("2", "自定顶层菜单里随便点一项，换成「分析」。")
-                    step("3", "点屏幕上那个圆点 → 分析 → 等 5–10 分钟生成。")
+            if purpose == .battery {
+                card {
+                    step("1", "设置 → 隐私与安全性 → 分析与改进 → 分析数据。")
+                    step("2", "列表最上面那几份 `Analytics-2026-…ips.ca.synced` 就是，越新越全。")
+                    step("3", "点进去 → 右上角分享 → 存储到「文件」。")
+                    step("4", "回到这里，点下面的「选一个 Analytics 文件」。")
+                    Divider().overlay(Skin.hairline)
+                    note("电池字段（CycleCount、NominalChargeCapacity、WeightedRa 这些）就写在里面。选一份就能读出保持率。")
                 }
+            } else {
+                HStack(spacing: 0) {
+                    tab(0, "实体按键")
+                    tab(1, "辅助触控")
+                }
+                .padding(3)
+                .background(Capsule().fill(Skin.wash))
 
-                Divider().overlay(Skin.hairline)
-
-                Text("取文件")
-                    .font(Type.text(12, .semibold))
-                    .foregroundStyle(Skin.inkFaint)
-                step("1", "设置 → 隐私与安全性 → 分析与改进 → 分析数据。")
-                step("2", "搜索框里输入 sysdiagnose。")
-                step("3", "点进去 → 右上角分享 → 存储到「文件」（那份通常是 .tar.gz）。")
-                step("4", "回到这里，点下面的「选一个包」。.tar.gz 直接选，不用先解压。")
-
-
-                Text("sysdiagnose 会在一段时间后被系统自动清理；另存到「文件」的副本要自己管。它只能说明文件里写的硬件配置是什么，不能证明配件有没有被换过。")
-                    .font(Type.text(11.5))
-                    .foregroundStyle(Skin.inkFaint)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 2)
+                card {
+                    if helpMethod == 0 {
+                        step("1", "按住右侧的电源键不放。")
+                        step("2", "不要松手，同时按一下音量加和音量减，保持约 1 秒。")
+                        step("3", "全部松开，等它生成，通常 5–10 分钟，期间可以正常用手机。")
+                    } else {
+                        step("1", "设置 → 辅助功能 → 触控 → 辅助触控，打开。")
+                        step("2", "自定顶层菜单里随便点一项，换成「分析」。")
+                        step("3", "点屏幕上那个圆点 → 分析 → 等 5–10 分钟生成。")
+                    }
+                    Divider().overlay(Skin.hairline)
+                    Text("取文件")
+                        .font(Type.text(12, .semibold))
+                        .foregroundStyle(Skin.inkFaint)
+                    step("1", "设置 → 隐私与安全性 → 分析与改进 → 分析数据。")
+                    step("2", "搜索框里输入 sysdiagnose。")
+                    step("3", "点进去 → 右上角分享 → 存储到「文件」（那份通常是 .tar.gz）。")
+                    step("4", "回到这里，点下面的「选一个 sysdiagnose 包」。.tar.gz 直接选，不用先解压。")
+                    Divider().overlay(Skin.hairline)
+                    note("sysdiagnose 会在一段时间后被系统自动清理；另存到「文件」的副本要自己管。它只能说明文件里写的硬件配置是什么，不能证明配件有没有被换过。")
+                }
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: Metric.corner, style: .continuous).fill(Skin.surface))
-            .overlay(RoundedRectangle(cornerRadius: Metric.corner, style: .continuous)
-                .strokeBorder(Skin.hairline, lineWidth: 1))
         }
         .padding(.bottom, 16)
+    }
+
+    private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            content()
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Metric.corner, style: .continuous).fill(Skin.surface))
+        .overlay(RoundedRectangle(cornerRadius: Metric.corner, style: .continuous)
+            .strokeBorder(Skin.hairline, lineWidth: 1))
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(Type.text(11.5))
+            .foregroundStyle(Skin.inkFaint)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func tab(_ index: Int, _ title: String) -> some View {
@@ -251,7 +276,7 @@ struct ImportView: View {
     private var localSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Text("本机上的 sysdiagnose")
+                Text(purpose == .battery ? "本机最近的 Analytics 文件" : "本机上的 sysdiagnose")
                     .font(Type.text(12, .semibold))
                     .foregroundStyle(Skin.inkFaint)
                 Spacer()
@@ -268,7 +293,9 @@ struct ImportView: View {
             }
 
             if local.isEmpty {
-                Text(scanning ? "正在找…" : "没找到。先在设置里触发一次分析，等 5–10 分钟再来。")
+                Text(scanning ? "正在找…"
+                     : (purpose == .battery ? "没找到。确认「共享 iPhone 分析」开着，并且已经跑过一天。"
+                                            : "没找到。先在设置里触发一次分析，等 5–10 分钟再来。"))
                     .font(Type.text(12))
                     .foregroundStyle(Skin.inkFaint)
                     .fixedSize(horizontal: false, vertical: true)
@@ -309,7 +336,8 @@ struct ImportView: View {
         guard !scanning else { return }
         scanning = true
         DispatchQueue.global(qos: .userInitiated).async {
-            let found = SysdiagnoseFinder.find()
+            let found = purpose == .battery ? SysdiagnoseFinder.recentAnalytics()
+                                            : SysdiagnoseFinder.find()
             DispatchQueue.main.async {
                 local = found
                 scanning = false
@@ -320,12 +348,14 @@ struct ImportView: View {
     private var picker: some View {
         VStack(spacing: 10) {
             Button {
-                open([.data, .item, .text, .gzip], .copy)
+                open(purpose == .battery ? [.data, .item, .text] : [.data, .item, .text, .gzip], .copy)
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "doc.badge.plus")
                         .font(.system(size: 14, weight: .semibold))
-                    Text(result == nil ? "选一个文件（.tar.gz / .ips）" : "换一个文件")
+                    Text(result == nil
+                         ? (purpose == .battery ? "选一个 Analytics 文件（.ips）" : "选一个 sysdiagnose 包（.tar.gz）")
+                         : "换一个")
                         .font(Type.text(15.5, .semibold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
@@ -339,25 +369,27 @@ struct ImportView: View {
             }
             .buttonStyle(TouchButtonStyle())
 
-            Button {
-                open([.folder, .item], .inPlace)
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "folder")
+            if purpose == .hardware {
+                Button {
+                    open([.folder, .item], .inPlace)
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "folder")
                         .font(.system(size: 13, weight: .semibold))
                     Text("选一个文件夹（已解压的 sysdiagnose）")
-                        .font(Type.text(13.5, .medium))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                    Spacer(minLength: 0)
+                            .font(Type.text(13.5, .medium))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 16)
+                    .foregroundStyle(Skin.ink)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Skin.wash))
                 }
-                .padding(.horizontal, 16)
-                .foregroundStyle(Skin.ink)
-                .frame(maxWidth: .infinity)
-                .frame(height: 44)
-                .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Skin.wash))
+                .buttonStyle(TouchButtonStyle())
             }
-            .buttonStyle(TouchButtonStyle())
 
             if let inbox = Inbox.newest() {
                 Button {
