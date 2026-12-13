@@ -152,51 +152,75 @@ def write_png(path, rgba, opaque):
 
 
 # 图形几何（1024 坐标系，绘制时乘 SS）
-TRACE = [(150, 620), (352, 620), (452, 430), (552, 760), (648, 620), (742, 620)]
-LAST_DOT = (846, 620)
-DOT_R = 44
-STROKE = 76
-GRID_Y = (300, 848)
-GRID_X = (-4, 1028)
+# 机身：一台横放的黑匣子；槽是磁带出口；圆点是录制灯。
+BODY = (150, 246, 874, 778)     # x0, y0, x1, y1
+BODY_R = 96
+SLOT = (246, 596, 778, 656)     # x0, y0, x1, y1
+SLOT_R = 30
+LED = (300, 396)
+LED_R = 36
 
 
-def draw(field_top, field_bottom, grid, trace, dot, opaque, bg_alpha=255,
-         grid_alpha=0.12):
+def rounded_rect(buf, box, radius, color, alpha=1.0):
+    """圆角矩形：用「到内缩矩形的距离」算覆盖，够干净也够快。"""
+    x0, y0, x1, y1 = [v * SS for v in box]
+    r = radius * SS
+    for y in range(int(y0), int(y1)):
+        if not (0 <= y < W):
+            continue
+        py = y + 0.5
+        # 这一行能不能整段填、还是只填两端的圆弧
+        cy = min(max(py, y0 + r), y1 - r)
+        dy = py - cy
+        if abs(dy) > r:
+            continue
+        span = math.sqrt(max(0.0, r * r - dy * dy))
+        left = x0 + (r - span)
+        right = x1 - (r - span)
+        # 中间那段是实心的
+        blend_span(buf, y, int(math.floor(left)), int(math.ceil(right)), color, alpha)
+        # 圆弧边缘补一点覆盖
+        blend_span(buf, y, int(math.floor(x0)), int(math.ceil(left)), color, alpha * 0.0)
+        blend_span(buf, y, int(math.floor(right)), int(math.ceil(x1)), color, alpha * 0.0)
+
+
+def draw(field_top, field_bottom, body, slot, led, opaque, bg_alpha=255,
+         body_edge=None):
     buf = blank(0)
     if bg_alpha:
         fill_gradient(buf, field_top, field_bottom)
-        if not opaque:
-            # 透明底的彩色占位不会被用到，这里只在需要时抬高 alpha
-            for y in range(W):
-                for x in range(W):
-                    buf[(y * W + x) * 4 + 3] = bg_alpha
-    for y in GRID_Y:
-        top, bottom = (y - 1.5) * SS, (y + 1.5) * SS
-        for row in range(int(top), int(bottom)):
-            blend_span(buf, row, 0, W, grid, grid_alpha)
-    stroke_polyline(buf, [(x * SS, y * SS) for x, y in TRACE], STROKE * SS, trace)
-    fill_circle(buf, LAST_DOT[0] * SS, LAST_DOT[1] * SS, DOT_R * SS, dot)
+    # 机身
+    rounded_rect(buf, BODY, BODY_R, body)
+    # 暗色下加一道细边，让机身和背景分开
+    if body_edge is not None:
+        rounded_rect(buf, (BODY[0] - 3, BODY[1] - 3, BODY[2] + 3, BODY[3] + 3),
+                     BODY_R + 3, body_edge, 0.22)
+        rounded_rect(buf, BODY, BODY_R, body)
+    # 磁带槽
+    rounded_rect(buf, SLOT, SLOT_R, slot)
+    # 录制灯
+    fill_circle(buf, LED[0] * SS, LED[1] * SS, LED_R * SS, led)
     return downsample(buf)
 
 
 def main():
     os.makedirs(OUT, exist_ok=True)
 
-    # 暗色：石墨底，暖橙记录线
-    dark = draw((22, 24, 27), (12, 13, 15),
-                (240, 238, 232), (255, 106, 51), (255, 106, 51),
-                opaque=True, grid_alpha=0.13)
+    # 暗色：石墨底，浅机身 + 橙槽，机身边缘留一道细边
+    dark = draw((23, 25, 28), (13, 14, 16),
+                (238, 235, 228), (255, 106, 51), (255, 106, 51),
+                opaque=True, body_edge=(0, 0, 0))
     write_png(os.path.join(OUT, "icon-dark-1024.png"), dark, True)
 
-    # 亮色：纸白底，深橙
-    light = draw((252, 249, 243), (233, 227, 214),
-                 (30, 30, 33), (198, 74, 27), (198, 74, 27),
-                 opaque=True, grid_alpha=0.11)
+    # 亮色：纸底，墨机身 + 深橙槽
+    light = draw((250, 247, 240), (231, 225, 212),
+                 (23, 24, 26), (198, 74, 27), (198, 74, 27),
+                 opaque=True)
     write_png(os.path.join(OUT, "icon-light-1024.png"), light, True)
 
-    # 着色：透明底，中性灰，系统会自己上色
-    tinted = draw((0, 0, 0), (0, 0, 0), (70, 70, 72), (70, 70, 72), (70, 70, 72),
-                  opaque=False, bg_alpha=0, grid_alpha=0.30)
+    # 着色：透明底，灰度，系统自己上色
+    tinted = draw((0, 0, 0), (0, 0, 0), (80, 80, 82), (52, 52, 54), (52, 52, 54),
+                  opaque=False, bg_alpha=0)
     write_png(os.path.join(OUT, "icon-tinted-1024.png"), tinted, False)
 
 
