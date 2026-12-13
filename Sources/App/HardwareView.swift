@@ -6,6 +6,8 @@ struct HardwareScreen: View {
     let profile: HardwareProfile?
     @Binding var appearance: Appearance
 
+    @State private var showImport = false
+
     var body: some View {
         ZStack(alignment: .top) {
             Skin.paper.ignoresSafeArea()
@@ -15,6 +17,7 @@ struct HardwareScreen: View {
                     header
                     if let profile {
                         blocks(profile)
+                        importEntry
                     } else {
                         Text("正在读取…")
                             .font(Type.text(13))
@@ -30,6 +33,36 @@ struct HardwareScreen: View {
             }
             .scrollIndicators(.hidden)
         }
+        .sheet(isPresented: $showImport) {
+            ImportView().preferredColorScheme(appearance.scheme)
+        }
+    }
+
+    /// 面板、相机模组这些字段不在这批固定文件里，让用户拿一份分析文件进来摊开看。
+    private var importEntry: some View {
+        Button { showImport = true } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Image(systemName: "doc.badge.plus")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Skin.ink)
+                    Text("导入分析文件")
+                        .font(Type.text(14, .semibold))
+                        .foregroundStyle(Skin.ink)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Skin.inkFaint)
+                }
+                Text("面板、相机模组这类字段散在 Analytics 文件里。选一份进来，全部字段摊开可搜。")
+                    .font(Type.text(12))
+                    .foregroundStyle(Skin.inkSoft)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.top, 18)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var header: some View {
