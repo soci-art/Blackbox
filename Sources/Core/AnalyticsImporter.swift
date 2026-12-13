@@ -10,7 +10,7 @@ import Foundation
 ///
 /// 读不到的字段就让它读不到——不按机型去猜厂家。
 enum AnalyticsImporter {
-    struct Field: Identifiable {
+    struct Field: Identifiable, Codable {
         let id: String
         let key: String
         let value: String

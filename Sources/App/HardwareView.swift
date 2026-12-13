@@ -87,10 +87,20 @@ struct HardwareScreen: View {
     private func blocks(_ profile: HardwareProfile) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             group("机型", rows: profile.modelRows)
-            group("屏幕", rows: profile.displayRows,
-                  footnote: "面板厂商要从 sysdiagnose 包里的 ioreg 读：下面「导入分析文件」把整包摊开后搜 panel / vendor 就能看到。这里不按型号去猜。")
+            group("屏幕", rows: displayRows(profile),
+                  footnote: ImportStore.panelValue() == nil
+                    ? "面板厂商要从 sysdiagnose 包里的 ioreg 读：下面「导入分析文件」把整包摊开后搜 panel / vendor。这里不按型号去猜。"
+                    : "面板厂商来自上次导入的 sysdiagnose，不是按机型推测的。")
             if !profile.cameras.isEmpty { cameraBlock(profile) }
             group("存储", rows: profile.storageRows)
+        }
+    }
+
+    /// 面板厂商：sysdiagnose 导进来过就直接写值，没导过才写「读不到」。
+    private func displayRows(_ profile: HardwareProfile) -> [HardwareProfile.Row] {
+        guard let panel = ImportStore.panelValue() else { return profile.displayRows }
+        return profile.displayRows.map { row in
+            row.id == "面板厂商" ? HardwareProfile.Row(id: row.id, value: panel) : row
         }
     }
 

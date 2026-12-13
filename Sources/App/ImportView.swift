@@ -107,6 +107,16 @@ struct ImportView: View {
         }
         .onAppear {
             if local.isEmpty { loadLocal() }
+            if result == nil, let memory = ImportStore.load() {
+                var restored = AnalyticsImporter.Result()
+                restored.fileName = memory.source
+                restored.fields = memory.fields
+                restored.parsedFiles = 1
+                result = restored
+                pickedLog = ["来自上次导入：\(memory.source)",
+                             "记忆时间 \(Clock.stamp.string(from: memory.date)) · 字段 \(memory.fields.count) 条",
+                             "重新导入会覆盖这份记忆"]
+            }
             if let initialURL, result == nil { ingest(initialURL) }
         }
     }
@@ -145,6 +155,9 @@ struct ImportView: View {
                     category = nil
                 }
                 if let battery = parsed.battery { onBattery?(battery) }
+                if !parsed.fields.isEmpty {
+                    ImportStore.save(source: parsed.fileName, fields: parsed.fields)
+                }
                 busy = false
             }
         }
@@ -392,6 +405,20 @@ struct ImportView: View {
                     .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Skin.wash))
                 }
                 .buttonStyle(TouchButtonStyle())
+            }
+
+            if result != nil {
+                Button {
+                    ImportStore.clear()
+                    result = nil
+                    pickedLog = []
+                    error = nil
+                } label: {
+                    Text("清除这份记忆")
+                        .font(Type.text(11.5))
+                        .foregroundStyle(Skin.inkFaint)
+                }
+                .buttonStyle(.plain)
             }
 
             if let inbox = Inbox.newest() {
