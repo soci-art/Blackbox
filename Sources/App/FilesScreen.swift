@@ -1,25 +1,61 @@
 import SwiftUI
 
 // MARK: - 文件页
-//
-// 按 app 归类是结论，文件清单是证据。这里列的是磁盘上真实存在的每一份。
+
+struct FileGroup: Identifiable {
+    let id: String
+    var files: [LogFile]
+
+    var count: Int { files.count }
+    var latest: Date? { files.first?.date }
+    var label: String { files.first?.label ?? "诊断" }
+    var kind: LogKind { files.first?.kind ?? .other }
+    var parsedCount: Int { files.filter(\.parsed).count }
+
+    /// 文件名去掉时间戳剩下的部分：`JetsamEvent-2026-12-13-021342` → `JetsamEvent`。
+    static func key(_ name: String) -> String {
+        var stem = name
+        for suffix in [".ips", ".synced"] where stem.hasSuffix(suffix) {
+            stem = String(stem.dropLast(suffix.count))
+        }
+        var keep: [Substring] = []
+        for piece in stem.split(separator: "-") {
+            if piece.count == 4, let year = Int(piece), year > 1990 { break }
+            keep.append(piece)
+        }
+        let key = keep.isEmpty ? stem : keep.joined(separator: "-")
+        return key.isEmpty ? name : key
+    }
+}
 
 struct FilesScreen: View {
     @ObservedObject var lab: Lab
     @Binding var appearance: Appearance
 
     @State private var label: String?
-    @State private var picked: LogFile?
+    @State private var opened: FileGroup?
 
-    private var files: [LogFile] { lab.report.files }
-    private var labels: [String] { ["崩溃", "内存不足", "卡死", "诊断", "电池日志"] }
-    private var shown: [LogFile] {
-        guard let label else { return files }
-        return files.filter { $0.label == label }
+    private var groups: [FileGroup] {
+        var byKey: [String: [LogFile]] = [:]
+        for file in lab.report.files {
+            byKey[FileGroup.key(file.name), default: []].append(file)
+        }
+        var list = byKey.map { FileGroup(id: $0.key, files: $0.value) }
+        if let label { list = list.filter { $0.label == label } }
+        return list.sorted { lhs, rhs in
+            if lhs.count != rhs.count { return lhs.count > rhs.count }
+            return (lhs.latest ?? .distantPast) > (rhs.latest ?? .distantPast)
+        }
+    }
+
+    private var labels: [String] {
+        var seen: [String] = []
+        for file in lab.report.files where !seen.contains(file.label) { seen.append(file.label) }
+        return seen
     }
 
     private func count(_ label: String) -> Int {
-        files.filter { $0.label == label }.count
+        lab.report.files.filter { $0.label == label }.count
     }
 
     var body: some View {
@@ -29,7 +65,7 @@ struct FilesScreen: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     header
-                    if files.isEmpty {
+                    if lab.report.files.isEmpty {
                         empty
                     } else {
                         chips
@@ -45,8 +81,8 @@ struct FilesScreen: View {
             }
             .scrollIndicators(.hidden)
         }
-        .sheet(item: $picked) { file in
-            FileDetailView(file: file)
+        .sheet(item: $opened) { group in
+            FileGroupView(group: group)
                 .preferredColorScheme(appearance.scheme)
         }
     }
@@ -69,11 +105,10 @@ struct FilesScreen: View {
     }
 
     private var subtitle: String {
-        guard !files.isEmpty else { return "磁盘上每一份分析日志，读没读懂都列在这" }
-        let failed = files.filter { !$0.parsed }.count
-        var parts = ["\(files.count) 份文件", "\(lab.report.events.count) 条事件"]
+        guard !lab.report.files.isEmpty else { return "磁盘上每一份分析日志，读没读懂都列在这" }
+        var parts = ["\(groups.count) 组", "\(lab.report.files.count) 份文件"]
+        let failed = lab.report.files.filter { !$0.parsed }.count
         if failed > 0 { parts.append("\(failed) 份没解析出事件") }
-        if lab.report.analyticsFiles > 0 { parts.append("另有 \(lab.report.analyticsFiles) 份电池日志") }
         return parts.joined(separator: " · ")
     }
 
@@ -82,7 +117,7 @@ struct FilesScreen: View {
             Text("还没有读过")
                 .font(Type.serif(19))
                 .foregroundStyle(Skin.ink)
-            Text("去「App」页点一次「读取分析日志」，这里会出现 CrashReporter 里的每一份文件。")
+            Text("去「App」页点一次「读取分析日志」，这里会按文件名的类型归成几组。")
                 .font(Type.text(13))
                 .foregroundStyle(Skin.inkSoft)
                 .fixedSize(horizontal: false, vertical: true)
@@ -93,7 +128,7 @@ struct FilesScreen: View {
     private var chips: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
-                chip(nil, "全部", files.count)
+                chip(nil, "全部", lab.report.files.count)
                 ForEach(labels, id: \.self) { name in
                     let total = count(name)
                     if total > 0 { chip(name, name, total) }
@@ -128,15 +163,124 @@ struct FilesScreen: View {
 
     private var rows: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
-            ForEach(shown) { file in
-                Button { picked = file } label: { row(file) }
+            ForEach(groups) { group in
+                Button { opened = group } label: { row(group) }
                     .buttonStyle(TouchButtonStyle())
             }
         }
     }
 
-    private func row(_ file: LogFile) -> some View {
+    private func row(_ group: FileGroup) -> some View {
         VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(group.id)
+                    .font(Type.mono(13.5, .medium))
+                    .foregroundStyle(Skin.ink)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 4)
+                Text("\(group.count)")
+                    .font(Type.num(15, .semibold))
+                    .foregroundStyle(Skin.ink)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Skin.inkFaint)
+            }
+            HStack(spacing: 6) {
+                ToneDot(kind: group.kind, size: 5)
+                Text(group.label)
+                Text("·")
+                if let latest = group.latest {
+                    Text(Clock.stamp.string(from: latest))
+                }
+                if group.parsedCount < group.count {
+                    Text("·")
+                    Text("\(group.count - group.parsedCount) 份未解析")
+                }
+                Spacer(minLength: 0)
+            }
+            .font(Type.mono(9.5))
+            .foregroundStyle(Skin.inkFaint)
+        }
+        .padding(.vertical, 12)
+        .contentShape(Rectangle())
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Skin.hairline.opacity(0.6)).frame(height: 1)
+        }
+    }
+}
+
+// MARK: - 二级页：一组文件
+
+struct FileGroupView: View {
+    let group: FileGroup
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ZStack(alignment: .top) {
+                Skin.paper.ignoresSafeArea()
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        header
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(group.files) { file in
+                                NavigationLink {
+                                    FileDetailView(file: file, pushed: true)
+                                } label: {
+                                    row(file)
+                                }
+                                .buttonStyle(TouchButtonStyle())
+                            }
+                        }
+                        Spacer(minLength: 34)
+                    }
+                    .frame(maxWidth: Metric.maxWidth, alignment: .leading)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, Metric.margin)
+                    .padding(.top, 24)
+                    .padding(.bottom, 34)
+                }
+                .scrollIndicators(.hidden)
+
+                HStack {
+                    Spacer()
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(Skin.inkSoft)
+                            .frame(width: 30, height: 30)
+                            .background(Circle().fill(Skin.wash))
+                    }
+                    .buttonStyle(TouchButtonStyle())
+                    .padding(.trailing, Metric.margin)
+                    .padding(.top, 14)
+                    .accessibilityLabel("关闭")
+                }
+            }
+            .toolbar(.hidden, for: .navigationBar)
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(group.id)
+                .font(Type.serif(26))
+                .foregroundStyle(Skin.ink)
+                .padding(.trailing, 40)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("\(group.count) 份 · \(group.label)")
+                .font(Type.text(12))
+                .foregroundStyle(Skin.inkFaint)
+        }
+        .padding(.bottom, 16)
+    }
+
+    private func row(_ file: LogFile) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(file.name)
                     .font(Type.mono(11.5))
@@ -144,23 +288,17 @@ struct FilesScreen: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: 4)
-                HStack(spacing: 5) {
-                    ToneDot(kind: file.kind, size: 5)
-                    Text(file.label)
-                        .font(Type.text(11.5, .medium))
-                        .foregroundStyle(file.parsed ? Skin.inkSoft : Skin.inkFaint)
-                }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(Skin.inkFaint)
             }
             HStack(spacing: 6) {
-                if let date = file.date {
-                    Text(Clock.stamp.string(from: date))
-                }
+                if let date = file.date { Text(Clock.stamp.string(from: date)) }
                 Text("·")
                 Text(HardwareProfile.formatBytes(file.size))
                 if file.parsed {
                     Text("·")
-                    Text(file.process)
-                        .lineLimit(1)
+                    Text(file.process).lineLimit(1)
                 } else {
                     Text("·")
                     Text("未解析")
@@ -173,15 +311,16 @@ struct FilesScreen: View {
         .padding(.vertical, 11)
         .contentShape(Rectangle())
         .overlay(alignment: .bottom) {
-            Rectangle().fill(Skin.hairline.opacity(0.6)).frame(height: 1)
+            Rectangle().fill(Skin.hairline.opacity(0.55)).frame(height: 1)
         }
     }
 }
 
-// MARK: - 单个文件
+// MARK: - 三级页：单份文件
 
 struct FileDetailView: View {
     let file: LogFile
+    var pushed: Bool = false
 
     @Environment(\.dismiss) private var dismiss
 
@@ -205,9 +344,9 @@ struct FileDetailView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(file.name)
-                        .font(Type.serif(22))
+                        .font(Type.serif(21))
                         .foregroundStyle(Skin.ink)
-                        .padding(.trailing, 40)
+                        .padding(.trailing, 44)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.bottom, 6)
                     Text("磁盘上的原始文件，只读。")
@@ -246,24 +385,42 @@ struct FileDetailView: View {
                 .frame(maxWidth: Metric.maxWidth, alignment: .leading)
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, Metric.margin)
-                .padding(.top, 24)
+                .padding(.top, pushed ? 12 : 24)
             }
             .scrollIndicators(.hidden)
 
-            HStack {
-                Spacer()
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(Skin.inkSoft)
-                        .frame(width: 30, height: 30)
-                        .background(Circle().fill(Skin.wash))
+            if pushed {
+                HStack {
+                    Button { dismiss() } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(Skin.inkSoft)
+                            .frame(width: 30, height: 30)
+                            .background(Circle().fill(Skin.wash))
+                    }
+                    .buttonStyle(TouchButtonStyle())
+                    .padding(.leading, Metric.margin)
+                    .padding(.top, 12)
+                    .accessibilityLabel("返回")
+                    Spacer()
                 }
-                .buttonStyle(TouchButtonStyle())
-                .padding(.trailing, Metric.margin)
-                .padding(.top, 14)
-                .accessibilityLabel("关闭")
+            } else {
+                HStack {
+                    Spacer()
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(Skin.inkSoft)
+                            .frame(width: 30, height: 30)
+                            .background(Circle().fill(Skin.wash))
+                    }
+                    .buttonStyle(TouchButtonStyle())
+                    .padding(.trailing, Metric.margin)
+                    .padding(.top, 14)
+                    .accessibilityLabel("关闭")
+                }
             }
         }
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

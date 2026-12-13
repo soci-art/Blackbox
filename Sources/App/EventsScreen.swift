@@ -55,8 +55,10 @@ struct EventsScreen: View {
                         empty
                     } else {
                         chips
-                        ForEach(days) { day in
-                            section(day)
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(days) { day in
+                                section(day)
+                            }
                         }
                     }
                     Spacer(minLength: 34)

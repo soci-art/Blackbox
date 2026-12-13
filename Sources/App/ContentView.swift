@@ -278,6 +278,21 @@ struct LogsScreen: View {
                 .font(Type.text(13))
                 .foregroundStyle(Skin.inkFaint)
                 .fixedSize(horizontal: false, vertical: true)
+
+            if let url = SettingsLink.analytics {
+                Button {
+                    UIApplication.shared.open(url)
+                } label: {
+                    Text("打开「分析与改进」")
+                        .font(Type.text(13, .medium))
+                        .foregroundStyle(Skin.ink)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(Capsule().fill(Skin.wash))
+                }
+                .buttonStyle(TouchButtonStyle())
+                .padding(.top, 2)
+            }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
