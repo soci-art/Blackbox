@@ -48,6 +48,11 @@ Release 里是**未签名** ipa，需要自行签名后安装（SideStore / AltS
 
 签名有个硬要求：`application-identifier` 必须以 `.<bundle id>` 结尾，也就是用**通配符 profile** 签，或者让 bundle id 等于 profile 里的精确 App ID。不匹配时 hotd0g 的连接会在 1 ms 内被拒，页面会停在「读不到分析日志」。
 
+## 版本号约定
+
+- `MARKETING_VERSION` 是给用户看的版本（1.0.2）；`CURRENT_PROJECT_VERSION` 是构建号
+- **升版本号时，构建号重置为 1**：`1.0.2 → 1.0.3 (1)`，同一版本内再构建才往上加（1.0.3 (2)）
+
 ## 构建
 
 需要 [XcodeGen](https://github.com/yonsson/XcodeGen)：
