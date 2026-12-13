@@ -77,6 +77,5 @@ python3 tools/make_icons.py
 
 GPL-3.0。
 
-- `Sources/Access/Hotd0gShim.{h,m}` 取自 [huami1314/Facet](https://github.com/huami1314/Facet)（GPL-3.0），它又来自 [huami1314/BattLab](https://github.com/huami1314/BattLab)，上游是 [lostfnm/hotd0g](https://github.com/lostfnm/hotd0g)
-- 令牌持久化（`Sources/Core/LogAccess.swift`）借自 Facet 的 `Hotd0g.swift`：把已拿到的只读扩展重新签成 token 存盘，下次直接 consume，不再每次去敲 `siriactionsd`
+- `Sources/Access/Hotd0gShim.{h,m}` 取自 [huami1314/BattLab](https://github.com/huami1314/BattLab)（GPL-3.0），上游是 [lostfnm/hotd0g](https://github.com/lostfnm/hotd0g)
 - 电池遥测的解析思路同样来自 BattLab

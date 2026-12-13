@@ -37,22 +37,23 @@ enum LogScanner {
 
     // MARK: - Access
 
-    /// Make sure the logs can be read.
-    ///
-    /// 走 `LogAccess`：已存令牌 → 本来就通 → hotd0g 授权（成功后签发令牌存盘）。
+    /// Make sure the logs can be read, granting the whole Library once.
     static func ensureAccess(log: (String) -> Void) -> String? {
         let manager = FileManager.default
         if manager.isReadableFile(atPath: crashReporterDir) {
             log("可直接读取 \(crashReporterDir)")
             return nil
         }
-
-        log("需要授权：\(libraryDir)")
-        guard LogAccess.ensure(libraryDir, log: log) else {
-            return "无法取得分析日志的读取权限：hotd0g 没能连上 siriactionsd"
+        log("需要授权：先 grant \(libraryDir)")
+        let result = hd_grant_path(libraryDir) as? [String: Any]
+        if result?["ok"] as? Bool == true {
+            log("grant ok \(libraryDir)")
+            if manager.isReadableFile(atPath: crashReporterDir) { return nil }
+            return "已授权 Library，但 CrashReporter 仍不可读（目录为空或权限不足）"
         }
-        if manager.isReadableFile(atPath: crashReporterDir) { return nil }
-        return "已授权 Library，但 CrashReporter 仍不可读（目录为空或权限不足）"
+        let detail = (result?["detail"] as? String) ?? (result?["error"] as? String) ?? "未知原因"
+        log("grant 失败：\(detail)")
+        return "无法取得分析日志的读取权限：\(detail)"
     }
 
     // MARK: - Scan

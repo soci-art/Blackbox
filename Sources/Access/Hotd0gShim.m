@@ -1172,36 +1172,3 @@ NSDictionary *hd_set_file_locked(NSString *path, BOOL locked) {
     }
     return @{ @"ok": @YES, @"stage": @"done", @"locked": @(nowLocked) };
 }
-
-extern char *sandbox_extension_issue_file(const char *extension_class,
-                                          const char *path,
-                                          uint32_t flags);
-
-NSString *hd_issue_token(NSString *path) {
-    if (!path.length) return nil;
-    const char *utf8 = path.UTF8String;
-    if (!utf8 || utf8[0] == '\0') return nil;
-
-    char *issued = sandbox_extension_issue_file("com.apple.app-sandbox.read", utf8, 0);
-    if (!issued) {
-        L(@"issue_token: failed (errno=%d)", errno);
-        return nil;
-    }
-    NSString *token = [NSString stringWithUTF8String:issued];
-    free(issued);
-    L(@"issue_token: %lu bytes for %@", (unsigned long)token.length, path);
-    return token;
-}
-
-int64_t hd_consume_token(NSString *token) {
-    if (!token.length) return -1;
-    const char *utf8 = token.UTF8String;
-    if (!utf8 || utf8[0] == '\0') return -1;
-    int64_t handle = sandbox_extension_consume(utf8);
-    if (handle >= 0) {
-        L(@"consume_token: ok (handle %lld)", handle);
-    } else {
-        L(@"consume_token: failed (errno=%d)", errno);
-    }
-    return handle;
-}

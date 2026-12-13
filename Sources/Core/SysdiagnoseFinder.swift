@@ -71,7 +71,8 @@ enum SysdiagnoseFinder {
     }
 
     private static func ensureAccess() {
-        if FileManager.default.isReadableFile(atPath: "/private/var/mobile/Library/Logs/CrashReporter") { return }
-        _ = LogAccess.ensure("/private/var/mobile/Library", log: { _ in })
+        let manager = FileManager.default
+        if manager.isReadableFile(atPath: "/private/var/mobile/Library/Logs/CrashReporter") { return }
+        _ = hd_grant_path("/private/var/mobile/Library")
     }
 }
