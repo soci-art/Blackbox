@@ -102,6 +102,7 @@ struct LogsScreen: View {
     @State private var selected: AppSummary?
     @State private var showProcess = false
     @State private var showGlossary = false
+    @State private var showAccess = false
 
     private var events: [LogEvent] { lab.report.events }
     private var apps: [AppSummary] {
@@ -147,6 +148,9 @@ struct LogsScreen: View {
         }
         .sensoryFeedback(.impact(weight: .medium), trigger: lab.running)
         .sensoryFeedback(.success, trigger: lab.report.events.count)
+        .sheet(isPresented: $showAccess) {
+            AccessView().preferredColorScheme(appearance.scheme)
+        }
         .sheet(isPresented: $showGlossary) {
             GlossaryView().preferredColorScheme(appearance.scheme)
         }
@@ -490,15 +494,43 @@ struct LogsScreen: View {
     }
 
     private var footer: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if let span = Clock.span(lab.report.oldest, lab.report.newest) {
-                Text("记录跨度 \(span)")
+        VStack(alignment: .leading, spacing: 10) {
+            Button { showAccess = true } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "key")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Skin.inkSoft)
+                    Text("读取权限与令牌")
+                        .font(Type.text(13))
+                        .foregroundStyle(Skin.ink)
+                    Spacer(minLength: 4)
+                    Text("\(LogAccess.entries().count) 条")
+                        .font(Type.mono(10))
+                        .foregroundStyle(Skin.inkFaint)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(Skin.inkFaint)
+                }
+                .padding(.vertical, 11)
+                .padding(.horizontal, 12)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Skin.surface))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Skin.hairline, lineWidth: 1))
+                .contentShape(Rectangle())
             }
-            Text("只读 · 不改动、不删除任何系统文件")
+            .buttonStyle(.plain)
+            .padding(.bottom, 6)
+
+            VStack(alignment: .leading, spacing: 4) {
+                if let span = Clock.span(lab.report.oldest, lab.report.newest) {
+                    Text("记录跨度 \(span)")
+                }
+                Text("只读 · 不改动、不删除任何系统文件")
+            }
+            .font(Type.mono(9.5))
+            .foregroundStyle(Skin.inkFaint)
+            .padding(.top, 6)
         }
-        .font(Type.mono(9.5))
-        .foregroundStyle(Skin.inkFaint)
-        .padding(.top, 6)
     }
 }
 

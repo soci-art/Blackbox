@@ -46,6 +46,59 @@ enum LogAccess {
         return true
     }
 
+    // MARK: - 给界面用
+
+    struct Entry: Identifiable {
+        let id: String          // 根路径
+        let token: String
+        var valid: Bool
+    }
+
+    /// 列出已存令牌，并逐条尝试 consume 一次，标出还能不能用。
+    static func entries() -> [Entry] {
+        var list: [Entry] = []
+        for (root, token) in store().sorted(by: { $0.key < $1.key }) {
+            let valid = hd_consume_token(token) >= 0
+            list.append(Entry(id: root, token: token, valid: valid))
+        }
+        return list
+    }
+
+    /// 粘贴进来的 token（可能多行）。按 Facet 的取法从 token 里解出路径。
+    @discardableResult
+    static func importTokens(_ text: String) -> (consumed: Int, paths: [String]) {
+        var saved = store()
+        var consumed: [String] = []
+        for raw in text.components(separatedBy: .newlines) {
+            let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard token.count > 16 else { continue }
+            guard let path = path(fromToken: token) else { continue }
+            guard hd_consume_token(token) >= 0 else { continue }
+            saved[normalize(path)] = token
+            mark(normalize(path))
+            consumed.append(normalize(path))
+        }
+        if saved.count > 8 {
+            for key in saved.keys.prefix(saved.count - 8) { saved.removeValue(forKey: key) }
+        }
+        UserDefaults.standard.set(saved, forKey: defaultsKey)
+        return (consumed.count, consumed)
+    }
+
+    static func clearAll() {
+        UserDefaults.standard.removeObject(forKey: defaultsKey)
+        lock.lock(); consumed.removeAll(); lock.unlock()
+    }
+
+    /// token 形如 `…;…;/private/var/mobile/Library`，取最后一个以 / 开头的片段。
+    private static func path(fromToken token: String) -> String? {
+        for piece in token.components(separatedBy: ";").reversed() {
+            let value = piece.trimmingCharacters(in: .whitespacesAndNewlines)
+            if value.hasPrefix("/") { return value }
+        }
+        return nil
+    }
+
     static func isAvailable(_ path: String) -> Bool {
         hasCoverage(normalize(path)) || FileManager.default.isReadableFile(atPath: path)
     }
