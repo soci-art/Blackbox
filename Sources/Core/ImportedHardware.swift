@@ -17,6 +17,8 @@ struct ImportedHardware {
     var designCapacity: Int?
     var nominalCapacity: Int?
     var maxNits: Int?
+    var nandVendor: String?
+    var nandChip: String?
 
     var isEmpty: Bool {
         dramVendor == nil && wifiChipset == nil && batterySerial == nil
@@ -41,6 +43,20 @@ struct ImportedHardware {
         }
         if let nits = value("max-nit-value"), let number = littleEndian(nits) {
             result.maxNits = number
+        }
+
+        // 存储：ioreg 里 NAND 节点的 vendor-name / chip-id
+        for field in fields {
+            let text = field.value
+            if result.nandVendor == nil,
+               let name = rawValue(in: text, key: "vendor-name") {
+                result.nandVendor = nandName(name)
+            }
+            if result.nandChip == nil,
+               let chip = rawValue(in: text, key: "chip-id") {
+                result.nandChip = chip
+            }
+            if result.nandVendor != nil && result.nandChip != nil { break }
         }
 
         if let battery = value("BatteryData") {
@@ -88,6 +104,39 @@ struct ImportedHardware {
             value = value << 8 | Int(byte)
         }
         return value > 0 ? value : nil
+    }
+
+    /// 从一段 ioreg 字典文本里取 `"key"="value"`。
+    private static func rawValue(in text: String, key: String) -> String? {
+        guard let range = text.range(of: "\"\(key)\"=\"") else { return nil }
+        let tail = text[range.upperBound...]
+        guard let end = tail.firstIndex(of: "\"") else { return nil }
+        let value = String(tail[tail.startIndex..<end]).trimmingCharacters(in: .whitespaces)
+        return value.isEmpty ? nil : value
+    }
+
+    private static func nandName(_ raw: String) -> String? {
+        let lower = raw.lowercased()
+        if lower.contains("hynix") { return "海力士" }
+        if lower.contains("kioxia") || lower.contains("toshiba") { return "铠侠" }
+        if lower.contains("sandisk") { return "闪迪" }
+        if lower.contains("micron") { return "美光" }
+        if lower.contains("samsung") { return "三星" }
+        if lower.contains("ymtc") { return "长江存储" }
+        return raw
+    }
+
+    /// 电芯厂：`MfgData` 前三位的厂商码，社区对照。
+    static func batteryVendor(_ code: String?) -> String? {
+        guard let code, code.count >= 3 else { return nil }
+        switch String(code.prefix(3)).uppercased() {
+        case "GWL": return "惠州德赛"
+        case "SWD": return "欣旺达"
+        case "SMP": return "新普科技"
+        case "SDI": return "三星 SDI"
+        case "ATL": return "新能源科技"
+        default: return nil
+        }
     }
 
     private static func int(_ text: String, _ key: String) -> Int? {

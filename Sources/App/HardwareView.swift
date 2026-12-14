@@ -102,6 +102,10 @@ struct HardwareScreen: View {
 
     private func blocks(_ profile: HardwareProfile) -> some View {
         VStack(alignment: .leading, spacing: 0) {
+            group("核心配置", rows: coreRows(profile),
+                  footnote: panelText == nil
+                    ? "屏幕、电池、硬盘这些标识来自 sysdiagnose：硬件页下方「导入分析文件」选那个 .tar.gz。"
+                    : "来自上次导入的 sysdiagnose；前缀对照是社区经验表，不是 Apple 官方字段。")
             group("机型", rows: modelRows(profile))
             group("屏幕", rows: displayRows(profile),
                   footnote: panelText == nil
@@ -121,6 +125,48 @@ struct HardwareScreen: View {
     }
 
     /// 面板厂商：sysdiagnose 导进来过就直接写值，没导过才写「读不到」。
+    /// 一屏看完的四项：屏幕、电池、硬盘、内存。
+    private func coreRows(_ profile: HardwareProfile) -> [HardwareProfile.Row] {
+        var rows: [HardwareProfile.Row] = []
+
+        if let panel = panelText {
+            rows.append(HardwareProfile.Row(id: "屏幕", value: panel))
+        } else {
+            rows.append(HardwareProfile.Row(id: "屏幕", value: "未收录"))
+        }
+
+        if let battery = batteryRow() {
+            rows.append(HardwareProfile.Row(id: "电池", value: battery))
+        }
+
+        var disk: [String] = []
+        if let vendor = digest?.nandVendor { disk.append(vendor) }
+        if let chip = digest?.nandChip { disk.append(chip) }
+        let size = StorageLabel.shared.total
+        if !size.isEmpty { disk.append(size) }
+        rows.append(HardwareProfile.Row(id: "硬盘", value: disk.isEmpty ? "未收录" : disk.joined(separator: " · ")))
+
+        var memory: [String] = []
+        if let vendor = digest?.dramVendor { memory.append(vendor) }
+        memory.append(profile.memoryText)
+        rows.append(HardwareProfile.Row(id: "内存", value: memory.joined(separator: " · ")))
+
+        return rows
+    }
+
+    private func batteryRow() -> String? {
+        guard digest?.batterySerial != nil || panelText != nil else { return nil }
+        var parts: [String] = []
+        if let maker = ImportedHardware.batteryVendor(digest?.batteryMaker) {
+            parts.append(maker)
+        } else if let code = digest?.batteryMaker {
+            parts.append(code)
+        }
+        if let serial = digest?.batterySerial { parts.append(serial) }
+        if let cycle = digest?.cycleCount { parts.append("循环 \(cycle) 次") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     private func modelRows(_ profile: HardwareProfile) -> [HardwareProfile.Row] {
         var rows = profile.modelRows
         if let vendor = digest?.dramVendor {
